@@ -39,6 +39,7 @@ private:
     void branchIfPositive(uint16_t& pc, uint8_t offset);
     void branchIfOverflowClear(uint16_t& pc, uint8_t offset);
     void branchIfOverflowSet(uint16_t& pc, uint8_t offset);
+    void brkForceInterrupt();
 
 
 
@@ -72,6 +73,21 @@ private:
     uint16_t create16Bit(uint8_t lowByte, uint8_t highByte);
     uint16_t add8To16Bit(uint8_t eightBit, uint16_t sixteenBit);
     void assignMemory(uint8_t* rom, size_t size);
+
+    // Functions made on 9-14-26. Need to double-check
+    void bitTest(uint8_t memory);
+
+    // 9-15
+    void compare(uint8_t registerVal, uint8_t memoryVal);
+    //9-16
+    void jumpToSubroutine();
+    // 9-17
+    void returnToSubroutine();
+    // 9-18
+    void logicalShiftRight(uint8_t byte);
+    void logicalInclusiveOr(uint8_t& registerVal, uint8_t memoryVal);
+    void pushAccumulator();
+
 
 
 public:

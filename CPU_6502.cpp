@@ -12,12 +12,14 @@ CPU_6502::CPU_6502() {
 // Flag Functions
 
 // not going to implement this at this point
+// forget what it's required for, not sure NES needs it.
 /*
 void CPU_6502::setDecimalMode( )
 {
 }
 */
 
+// this function is probably way too much overhead for a flag assignment
 void CPU_6502::setCarry(bool value)
 {
     this->m_carry = value;
@@ -70,6 +72,8 @@ uint8_t CPU_6502::getZeroPageValue(uint8_t zeroPageLowByte)
     return this->m_memoryMap[zeroPageAddress];
 }
 
+// Works for Zero Page, X and Zero Page, Y address modes (Zero Page, Y is only used for LDX and STX instructions)
+// Note: the address calculation wraps around if the sum of the base address and register exceed $FF
 uint8_t CPU_6502::getZeroPageOffsetValue(uint8_t address, uint8_t offset)
 {
     // the result is uint8_t because zero page addresses wrapAround instead of crossing pages. 
@@ -77,7 +81,7 @@ uint8_t CPU_6502::getZeroPageOffsetValue(uint8_t address, uint8_t offset)
     return this->m_memoryMap[static_cast<uint16_t>(addressAfterOffset)];
 }
 
-
+// Works for Absolute, X and Absolute Y
 uint8_t CPU_6502::getAbsoluteOffsetValue(uint16_t absoluteAddress, uint8_t offset)
 {
     uint16_t addressAfterOffset = absoluteAddress + offset;
@@ -86,8 +90,23 @@ uint8_t CPU_6502::getAbsoluteOffsetValue(uint16_t absoluteAddress, uint8_t offse
 
 // this is only for JMP. JMP opcode 0x6C, specifically. This (correctly) returns an address, not a value from an address. 
 uint16_t CPU_6502::getIndirectValue(uint16_t addressOfLowByte)
-{ // I NEED TO CHECK IF PAGES ARE CROSSED...maybe make a function for that? idk
-    uint16_t fullIndirectTargetAddress = create16Bit(this->m_memoryMap[addressOfLowByte], this->m_memoryMap[addressOfLowByte + 1]);
+{ // I NEED TO CHECK IF PAGES ARE CROSSED...maybe make a function for that? idk <- did I write this because of counting cycles?
+    uint16_t addressOfHighByte = 0;
+
+    // this condition recreates the page wrap around bug of the 6502
+    // & 0xFF means only set bits of the bottom 8 will remain
+    // if bottom 8 bits are equal to 0xFF then we wrap around to start of that page
+    if ((addressOfLowByte & 0xFF) == 0xFF )
+    {
+        // wrap around to first address of the same page addressOfLowByte is on
+        addressOfHighByte = addressOfLowByte & 0xFF00;
+    }
+    else
+    {
+        // else egrab the address after LowByte
+        addressOfHighByte = addressOfLowByte + 1;
+    }
+    uint16_t fullIndirectTargetAddress = create16Bit(this->m_memoryMap[addressOfLowByte], this->m_memoryMap[addressOfHighByte]);
     return fullIndirectTargetAddress;
 }
 
@@ -142,6 +161,7 @@ void CPU_6502::logicalAnd(uint8_t valueFromMemory)
 // ASL - arithmetic shift left - occurs on accumulator or "the address memory location" (<- which means the value at the address)
 // pass by ref because we want to affect the value itself we are shifting. 
 // used to multiply memory contents by 2 (ignoring 2's complement considerations) - obelisk
+// coming back to this, what 2's complement considerations? like negative values? 
 void CPU_6502::arithmeticShiftLeft(uint8_t &valueToShift)
 {
     // how do i get the 7th bit if it moves? 0th bit is always zero btw
@@ -209,6 +229,11 @@ void CPU_6502::branchIfPositive(uint16_t& pc, uint8_t offset)
     }
 }
 
+void CPU_6502::brkForceInterrupt()
+{
+
+}
+
 // Loads passed value into accumulator. Final step for all LDA instructions. 
 // works for immediate addressing, need to find value at address before running this. 
 void CPU_6502::loadAccumulator(uint8_t byte)
@@ -271,6 +296,183 @@ uint8_t CPU_6502::decodeBase64(const uint8_t charB64)
 
         // if + num is 62 else num is 63
 }
+
+// functions made on 9-14-26
+// maybe change memory name to memoryVal, for a better
+// distinction
+// result not kept, accumulator and memoryVal not affected, so passbyval is fine
+void CPU_6502::bitTest(uint8_t memoryVal)
+{
+    uint8_t result = this->m_accumulator & memoryVal;
+    
+    this->m_zero = result;
+    this->m_overflow = memoryVal & 0x40;
+    this->m_negative = memoryVal & 0x80;
+}
+
+// 9-15
+// could change this so I just pass a parameter for registers since i need cpx and cpy as well
+// because these all work the same
+// yeah, that's better. Just pass proper arg in relevant executeInstruct branch
+// only sets flags which are accessed directly with this, does not need byref
+void CPU_6502::compare(uint8_t registerVal, uint8_t memoryVal)
+{
+    uint8_t result = registerVal & memoryVal;
+
+    // proper syntax for a bool?
+    this->m_carry = (registerVal >= memoryVal);
+    this->m_zero = (registerVal == memoryVal);
+    this->m_negative = result & 0x80;
+}
+
+// decrement memory, x, and y are  too simple for a function
+// something like m_memoryMap[pc]-- (think this decrements value at memory directly)
+
+
+// EOR (exclusive or) too simple, just do inline
+// increment memory, x, y too simple.
+
+
+// jmp too simple, just assigns program counter to address specified at operand
+// !!! HOWEVER, strange behavior on page boundary fetch. if LSB is $xxFF then MSB is 
+// on $xx00. So, need to handle that. 
+// this odd behavior might make jump long enough to justify a function
+
+// JSR - jump to subroutine
+// pushes old PC onto stack (how do i add things to stack? Oh, I have a stackptr. So, use that, and I probably just initialize it to oa specific spot in the memory space with m_memorymap[stackptr] to access it. Might need to make sure it stays in bounds or at least check when it's out of bounds
+//^ correct
+// stack hardcoded to page 1 $0100 to $01FF. 
+// stack pointer itself is 8 bit. The high byte is always 0x01 (similar to zero page implied address mode omits the high byte. But here we just need to remember to always set the high byte to 0x01 when setting or reading stack pointer memory locations)
+// real stack hardware wraps-around but does not stop or have any warning. We could make warnings for debugging but, to be accurate, we can just let the program continue
+// m_memoryMap[stackptr] = pc (pc needs to point to the operand/3rd byte. I think the 3rd byte itself is the memory location?...Actually, if it's jsut one byte we would need another byte for the 16 bit memory address, unless all subroutine are on a dedicated page. Or the higher byte is always 1 byte after...but im not sure if this 3rd byte is 
+// stackptr-- (decrement stackptr [expands downward] to point to new empty memory])
+// still confused on "pushes the address (minus one) of the return point on to the stack
+// 
+// JSR just puts address on the stack and then sets program counter...we could just split these into a couple functions...whatever
+
+// page 104 in manual
+void CPU_6502::jumpToSubroutine()
+{
+    // need to make sure where stackPtr is incremented here
+    // checked, it's on the low byte when this is called since executeInstruction increments pc right after getting opcode. 
+    
+    uint8_t adl = this->m_memoryMap[this->m_programCounter];
+    // sp pre-incremented before assignment
+    uint8_t adh = this->m_memoryMap[++this->m_programCounter];
+    // push hi byte of programcounter to stack FIRST (PCH = program counter high in manual)
+    this->m_memoryMap[this->m_stackPtr--] = this->m_programCounter >> 8;
+    // push low byte of pc, PCL
+    this->m_memoryMap[this->m_stackPtr--] = this->m_programCounter & 0xFF;
+    // stackptr now pointing to empty memory due to post-decrement of last instruction
+    // Note from manual: At this point, the program counter low 
+    // (which is the byte stored in the last instruction) is pointing to the 
+    // last address of the JSR instruction
+
+    // im confusing myself again, the real address for the subroutine is contained
+    // within the address when you combine the ADL and ADH operands? Does that mean ...
+    // okay, PC is 16 bit and that's the memory address, the ADL and ADH are on the data bus
+    // the ADL and ADH combine to make the 16 bit address that PC must swap to. 
+    
+    // stored PCH and PCL, not jump to subroutine by setting pc to full 16
+    // bit address of adh and adl
+    this->m_programCounter = static_cast<uint16_t>(adh) << 8 | adl;
+
+    // in the real processor, the ADL is stored in the microprocessor while 
+    // the ADH waits to be pointed at by the program counter. 
+    // "the advantage of delaying the accessing of the address high until after the 
+    // current program counter can be written in the stack is that only the address low
+    // has to be stored in the microprocessor. This has the effect ofo shortening the
+    // JSR instruction by 1 byte and also minimizing internal storage requirements."
+
+    
+
+}
+
+// RTS - Return to subroutine
+// single-byte instruction, implied address mode
+// I'm guessing data in the stack is just overwritten and kept the same until that point?
+void CPU_6502::returnToSubroutine()
+{
+    // pre-increment stackPtr before assignment since stackPtr points to empty memory
+    uint8_t adl = this->m_memoryMap[++this->m_stackPtr];
+    uint8_t adh = this->m_memoryMap[++this->m_stackPtr];
+
+    this->m_programCounter = static_cast<uint16_t>(adh) << 8 | adl;
+    // increment pc so that it points to the instruction after the JSR instruction
+    this->m_programCounter++;
+}
+// "the value located at the next program address after the RTS is read but not used in this operation" -
+// ^ I think this means because the pc is always incremented we go past the RTS opcode (which is one byte)
+// the two bytes past the opdocde are on the data bus? but we never actually use those two bytes since they aren't relevant
+// to our RTS and we are resetting the program counter anyway
+// correction: just one dummy read, not two bytes. 
+
+
+// don't think we need functions for clearing flags. Too simple to justify a call stack.
+// state of decimal flag is unccertain on CPU power up, not reset when an interrupt is generated. Should include an explicit CLD in both cases to ensure flag is cleared before performing addition or subtraction
+
+// loadAccumulator and other load functions should be "loadRegister" instead
+// pass the register as an arg
+
+// why is this called logical?
+void CPU_6502::logicalShiftRight(uint8_t &byte)
+{
+    this->m_carry = 0x01 & byte;
+
+    byte = byte >> 1;
+
+    this->m_zero = (byte == 0) ? 1: 0;
+    // logical shift right brings always makes 7th a 0
+    this->m_negative = 0;
+}
+
+// has a lot of address modes. probably just do the main operation 
+// here and address modes are done inline or in a separate function
+// ORA, always accumulator, but memoryVal can be most address modes -
+// this means ORA is a "Group One" instruction. 
+void CPU_6502::logicalInclusiveOr(uint8_t &registerVal, uint8_t memoryVal)
+{
+    registerVal = registerVal | memoryVal;
+    this->m_zero = (registerVal == 0) ? 1 : 0;
+    this->m_negative = (0x80 & registerVal) ? 1 : 0;
+}
+
+// NOP is just PC increment, implied, which might mean internal operation
+
+
+// EOR - exclusive or
+// a use is complementing bytes (bytes where 1s in original bytes are 0s and vice versa)
+void CPU_6502::logicalExclusiveOr(uint8_t& registerVal, uint8_t memoryVal)
+{
+    uint8_t registerVal = registerVal ^ memoryVal;
+    this->zero = (registerVal == 0) ? 1 : 0;
+    // kept writing this as just 0x80 & registerVal, 
+    // but this would be 128 not 1 if true. Flags are bytes, 
+    // not bools
+    this->m_negative = (0x80 & registerVal) ? 1 : 0;
+}
+
+
+
+
+
+// load functions seem too simple. idk if I wrote that already
+
+// PHA - Push Accumulator. Pushes a copy of the accumulator on to the stack.
+// just access directly since this is only accumulator
+void CPU_6502::pushAccumulator()
+{
+    // assign copy of accumulator to stack and decrement stackptr after
+    this->m_memoryMap[this->m_stackPtr--] = this->accumulator;
+}
+
+// PHP - Push Processor Status
+void CPU_6502::pushProcessorStatus()
+{
+    // might need to do this in a particular order or way
+    // I suppose, all that matters is probably that you pop them accordingly
+}
+
 
 // pass memory map to this indexed by program counter
 // depending on the operation, can access next byte with this->m_memoryMap[programCounter]
