@@ -82,6 +82,7 @@ uint8_t CPU_6502::getZeroPageOffsetValue(uint8_t address, uint8_t offset)
 }
 
 // Works for Absolute, X and Absolute Y
+// needs to check for page cross because 4 cycles without cross and 5 with
 uint8_t CPU_6502::getAbsoluteOffsetValue(uint16_t absoluteAddress, uint8_t offset)
 {
     uint16_t addressAfterOffset = absoluteAddress + offset;
@@ -111,10 +112,16 @@ uint16_t CPU_6502::getIndirectValue(uint16_t addressOfLowByte)
 }
 
 // offset for this function is X register
+// Note: tableAddress is 8-bit because it is held on zero page
 uint8_t CPU_6502::getIndexedIndirectValue(uint8_t tableAddress, uint8_t offset)
 {
     // address of target low byte. uint8_t this wraps around. 
     uint8_t addressAfterOffset = tableAddress + offset;
+    // need cast for addressAfteroffset + 1 to make sure wraparound occurs, otherwise 
+    // it will be promoted to int. 
+    // (Note: if you're assigning it to a uint8_t var, it will wraparound on its own.
+    // but in this we are directly using it for an index, so we static_cast
+    // to get the wraparound immediately
     uint16_t targetAddress = create16Bit(this->m_memoryMap[addressAfterOffset], this->m_memoryMap[static_cast<uint8_t>(addressAfterOffset + 1)]);
     return this->m_memoryMap[targetAddress];
 }
@@ -496,6 +503,8 @@ void CPU_6502::executeInstruction()
     // tmpAddress is being used as the final address currently
     uint16_t tmpAddress = 0;
 
+    uint8_t memOperand = 0;
+
     int cycles = 0;
 #define t(pattern) if (decodeBase64(pattern[index]) & bitmask)
     
@@ -503,19 +512,30 @@ void CPU_6502::executeInstruction()
     // any operation that requires getting an address will pass this condition. 
     // the following conditions are separated by address modes.
     // need to update this STRING!
+
+    // idk that these above 4 lines of comment, besides the last, are accurrate at the moment. 
+    // we want to do address mode functions first to get the operand that's needed. 
+    // cycle counts vary between functions with the same address mode -true
+    // should maybe leave adding the final cycles to the cycle count to whatever function is last for the instruction ASSUMING the last function is specific to that instruction. 
     t("///////////////////////////////")
     {
 
         // Immediate address mode - Immediate addressing allows the programmer to directly specify an 8 bit constant within the instruction. 
         t("=I====g=====C====I========QBC===BI===Eg====")
         {
+            // second byte of Immediate mode instructions is the user entered value we want.
+            // post-increment counter after getting operand from memory location
+            memOperand = this->m_memoryMap[m_programCounter];
+            this->m_programCounter++;
+           
             /*
+            
             if (LDA opcode)
             {
                 // loads second byte of instruction, which is the immediate value. (The first byte is the opcode.)
                loadAccumulator(this->m_memoryMap[this->m_programCounter])
 
-            }*/
+            }
             // ADC Immediate 
             if (opcode == 0x69)
             {
@@ -561,34 +581,43 @@ void CPU_6502::executeInstruction()
                 this->m_negative = (result8Bit & 0x80) ? 1 : 0;
                 cycles += 4;
             }
-
+            */
         }
          
         //done
         // get zero page address mode - string updated
         t("gB====H====Y====gB====H====c====wB====H====")
         {
+            memOperand = this->getZeroPageValue(this->m_memoryMap[m_programCounter]);
+            this->m_programCounter++;
+                /*
             // ENTERED HERE FIRST
             tmpAddress = static_cast<uint16_t>(this->m_memoryMap[this->m_programCounter]);
             cycles += 3;
+                */
         }
 
         // using uint8_t should naturally wrap-around. No need to check since cycles always 4 (wrap-around means stays on same page).
         // get ZERO PAGE, X mode - string updated
         t("===Y====gB====G====Y====w=====D====Y====gB=")
         {
+            memOperand = getZeroPageOffsetValue(this->m_memoryMap[m_programCounter], this->m_indexRegX);
+            this->m_programCounter++;
+            /*
             uint8_t lowByteAddress =  this->m_memoryMap[this->m_programCounter] + this->m_indexRegX;
             // checks for wrap-around ahead of time. uint8_t will wrap-around on its own at overflow.
             uint8_t highByteAddress = lowByteAddress + 1;
             // if the lowByte is the last address on zero page couldn't this accidnetally cross over? <- fixed by using low and High address with type uint8_t
             tmpAddress = (static_cast<uint16_t>(this->m_memoryMap[highByteAddress]) << 8) + this->m_memoryMap[lowByteAddress];
             cycles += 4;
+            */
         }
 
         // ZERO PAGE, Y mode
         t("=========================B====E============")
         {
-
+            memOperand = getZeroPageOffsetValue(this->m_memoryMap[m_programCounter], this->m_indexRegY);
+            this->m_programCounter++;
         }
 
 
@@ -596,11 +625,14 @@ void CPU_6502::executeInstruction()
         // get ABSOLUTE address mode - string changed
         t("==G==E=c====wB====G====c====wB====H====c===")
         {
+            memOperand = getAddressValue(m_programCounter);
+            this->m_programCounter++;
+            /*
             // this->m_programCounter is + 1 and 2 if this->m_programCounter is still on opcode. (I incremented this->m_programCounter after initing opcode
             tmpAddress = ((static_cast<uint16_t>(this->m_memoryMap[this->m_programCounter + 1]) << 8) | this->m_memoryMap[this->m_programCounter]);
             cycles += 4;
             std::cout << "Testing vars in executeInstructionscope:\n tmpAddress: " << tmpAddress << "\n cycles: " << cycles;
-
+            */
         }
 
         //done
@@ -609,9 +641,13 @@ void CPU_6502::executeInstruction()
         // get ABSOLUTE, X - string updated
         t("====gB====G====Y====gB====C====M====gB====G")
         {
+            memOperand = getAbsoluteOffsetValue(this->m_memoryMap[m_programCounter], this->m_indexRegX);
+            this->m_programCounter++;
+            /*
             // this->m_programCounter is + 1 and 2 if this->m_programCounter is still on opcode. 
             uint16_t instructionAddress = ((static_cast<uint16_t>(this->m_memoryMap[this->m_programCounter + 1]) << 8) | this->m_memoryMap[this->m_programCounter]);
-            tmpAddress = instructionAddress + +this->m_indexRegX;
+            // is there any reason there's a plus in front of this?
+            tmpAddress = instructionAddress + this->m_indexRegX;
 
             // adds 5 cycles if adding X crosses a memory page
             if((instructionAddress / 0x100) != (tmpAddress / 0x100))
@@ -621,12 +657,16 @@ void CPU_6502::executeInstruction()
             else {
                 cycles += 4;
             }
+            */
         }
 
         //done 
         // get ABSOLUTE, Y - string updated
         t("====C====I====g=====C====I====gQ====C====I=")
         {
+            memOperand = getAbsoluteOffsetValue(this->m_memoryMap[m_programCounter], this->m_indexRegY);
+            this->m_programCounter += 2;
+            /*
             // this->m_programCounter is + 1 and 2 if this->m_programCounter is still on opcode. 
             uint16_t instructionAddress = ((static_cast<uint16_t>(this->m_memoryMap[this->m_programCounter + 1]) << 8) | this->m_memoryMap[this->m_programCounter]);
             tmpAddress = instructionAddress + this->m_indexRegY;
@@ -637,12 +677,19 @@ void CPU_6502::executeInstruction()
             else {
                 cycles += 4;
             }
+            */
         }
 
         // INDIRECT (without x or y), used by 0x6c only - string updated
         t("==================B========================")
         {
+            uint16_t addressOfIndirectLowByte = this->create16Bit(this->m_memoryMap[m_programCounter], this->m_memoryMap[m_programCounter + 1]);
+            uint16_t realAddress = this->getIndirectValue(addressOfIndirectLowByte);
+            // increment pc again to point to next instruction
+            //this->m_programCounter += 2;
 
+            // set programCounter to realAddress for JUMP
+            this->m_programCounter = realAddress;
         }
 
         //done
@@ -651,11 +698,8 @@ void CPU_6502::executeInstruction()
         // Wraps around zero page. Does not add additional cycles. Always 6. Don't need to check if wrap-around happened. So, uses &0xFF to wrap-around (knocks off the high byte).
         t("C====I====g=====C====I====g=====C====I=====")
         {
-             uint8_t lowByteAddress = this->m_memoryMap[this->m_programCounter] + this->m_indexRegX;
-             uint8_t highByteAddress = lowByteAddress + 1;
-             tmpAddress = ((static_cast<uint16_t>(this->m_memoryMap[highByteAddress + 1]) << 8) +this->m_memoryMap[lowByteAddress]);
-             cycles += 6;
-             
+            memOperand = this->getIndexedIndirectValue(this->m_memoryMap[this->m_programCounter], this->m_indexRegX);
+            this->m_programCounter++;
         }
 
         // done
@@ -664,30 +708,51 @@ void CPU_6502::executeInstruction()
         // you check if page is crossed after adding Y. 
         t("==g=====C====I====g=====C====I====g=====C==")
         {
-            // could there be an issue with invalid index adding 1 to this->m_programCounter here? could these mess up and not wrap around? 
-            uint16_t instructionAddress = (((static_cast<uint16_t>(this->m_memoryMap[this->m_programCounter + 1])) << 8) | this->m_memoryMap[this->m_programCounter]);
-            tmpAddress = instructionAddress + this->m_indexRegY;
-
-            if ((instructionAddress / 0x100) != (tmpAddress / 0x100))
-            {
-                cycles += 6;
-            }
-            else {
-                cycles += 5;
-            }
+            memOperand = this->getIndirectIndexedValue(this->m_memoryMap[this->m_programCounter], this->m_indexRegY);
+            this->m_programCounter++;
         }
-
         // RELATIVE address mode. 
         t("==Q=====B====E====Q=====B====E====Q=====B==")
         {
+            // this just adds a signed byte to the program counter if the conditino is true. 
+
+
+            // flag to check for branch instruction indicated by opcode in format:
+            // xxy10000
+            // where xx indicates the flag: 00 = N , 01 = V, 10 = C, 11 = Z
+            // y indicates what value the flag must be to branch
+            // the 10000 are fixed for all branch opcodes
+
+            // Get flag using flagShiftMap - which outputs the number of shifts required to get
+            // the specified flag from the flag register byte.
+
+            uint8_t valueToMatch = (opcode >> 5) & 1;
+
+            // static const so not rebuilt on every call
+            static const uint8_t flagShiftMap[4] = {7, 6, 0, 1};
+
+            int shiftsForFlag = flagShiftMap[opcode >> 6];
+
+            uint8_t flag = (this->m_flagRegister >> shiftsForFlag) & 1;
+            int8_t offset = static_cast<int8_t>(this->m_memoryMap[this->m_programCounter]);
+            
+            this->m_programCounter++;
+
+            if (flag == valueToMatch)
+            {
+                // need to check if programCounter crosses a page between before adding and after adding offset here
+                this->m_programCounter += offset;
+            }
 
         }
 
         // IMPLIED ADDRESS MODE - first character is A, which represents 0x00
-        t("BE=BQ=B==U=BQ=F==U=BQ=B==EB=Q=B=QE==Q=B==EB")
+        // don't think implied instructions need an address mode block,
+        // so long as we carry out the instructions elsewhere. 
+       /* t("BE=BQ=B==U=BQ=F==U=BQ=B==EB=Q=B=QE==Q=B==EB")
         {
 
-        }
+        } */
     }
  //STRI <-- idk why this was here uncommented
     // add addresses (Zero page, X... etc.)  CHANGENG

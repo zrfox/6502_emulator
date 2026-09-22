@@ -16,6 +16,8 @@ private:
     uint16_t m_stackPtr = 0;
 
     // flags
+    uint8_t m_flagRegister = 0;
+
     uint8_t m_carry = 0;
     uint8_t m_zero = 0;
     uint8_t m_interruptDisable = 0;
