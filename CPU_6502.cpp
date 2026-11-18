@@ -239,6 +239,7 @@ void CPU_6502::branchIfPositive(uint16_t& pc, uint8_t offset)
     }
 }
 
+// NEED TO WRITE THIS. 
 void CPU_6502::brkForceInterrupt()
 {
 
@@ -507,7 +508,7 @@ void CPU_6502::executeInstruction()
     // tmpAddress is being used as the final address currently
     uint16_t tmpAddress = 0;
 
-    uint8_t memOperand = 0;
+   // uint8_t memOperand = 0;
     // will use tmpAddress instead of memOperand
     uint16_t tmpAddress = 0;
 
@@ -531,10 +532,8 @@ void CPU_6502::executeInstruction()
         {
             // second byte of Immediate mode instructions is the user entered value we want.
             // post-increment counter after getting operand from memory location
-            // For immediate mode, memOperand is directly the value pointed at by pc. 
-            // So, it makes sense to use memOperand here directly rather than tmpAddress. 
-            // Just to be straightforward. 
-            memOperand = this->m_memoryMap[this->m_programCounter];
+            // use tmpAddress instead
+            tmpAddress = this->m_programCounter;
             this->m_programCounter++;
            
             /*
@@ -682,7 +681,7 @@ void CPU_6502::executeInstruction()
         // you check if page is crossed after adding Y. 
         t("==g=====C====I====g=====C====I====g=====C==")
         {
-            memOperand = this->getIndirectIndexedAddress(this->m_memoryMap[this->m_programCounter], this->m_indexRegY);
+            tmpAddress = this->getIndirectIndexedAddress(this->m_memoryMap[this->m_programCounter], this->m_indexRegY);
             this->m_programCounter++;
         }
         // RELATIVE address mode. 
@@ -741,12 +740,86 @@ void CPU_6502::executeInstruction()
         }
         //tmpAddress = this->m_memoryMap[this->m_programCounter + 1] + this->
     }
-
+    // remove bottom condition and body?
     t("=========================g=SgiI")
     {
         // idk what this is for, but probably removing it
         getAddressValue(this->m_memoryMap[this->m_programCounter]);
     }
+
+    // ADC - Add with Carry
+    t("=========================gESgiI")
+    {
+       
+        this->addWithCarry(this->m_memoryMap[tmpAddress]);
+    }
+
+    // ASL - Arithmetic Shift Left
+    t("=========================gESgiI")
+    {
+        //if ( opcode $0A, then pass accumulator by reference)
+        // don't think i added accumulator address modes. Need tmpAddress here to be a pointer to the accumulator
+        this->arithmeticShiftLeft(this->m_memoryMap[tmpAddress]);
+    }
+
+    // BCC - Branch if Carry Clear
+    t("=========================gESgiI")
+    {
+        this->branchIfCarryClear(this->m_programCounter, this->m_memoryMap[tmpAddress]);
+            // do we increment again after this for program counter? 
+    }
+
+    // BCS - Branch if Carry Set
+    t("=========================gESgiI")
+    {
+        this->branchIfCarrySet(this->m_programCounter, this->m_memoryMap[tmpAddress]);
+        // do we increment again after this for program counter? 
+    }
+
+    // BEQ - Branch if Equal
+    t("=========================gESgiI")
+    {
+        this->branchIfEqual(this->m_programCounter, this->m_memoryMap[tmpAddress]);
+        // do we increment again after this for program counter? 
+    }
+
+    // BIT - Bit Test
+    t("=========================gESgiI")
+    {
+        this->bitTest( this->m_memoryMap[tmpAddress]);
+        // do we increment again after this for program counter? 
+    }
+
+    // BMI - Branch if Minus
+    t("=========================gESgiI")
+    {
+        this->branchIfMinus(this->m_programCounter, this->m_memoryMap[tmpAddress]);
+        // do we increment again after this for program counter? 
+    }
+
+    // BNE - Branch if Not Equal
+    t("=========================gESgiI")
+    {
+        this->branchIfNotEqual(this->m_programCounter, this->m_memoryMap[tmpAddress]);
+        // do we increment again after this for program counter? 
+    }
+
+    // BPL - Branch if Positive
+    t("=========================gESgiI")
+    {
+        this->branchIfPositive(this->m_programCounter, this->m_memoryMap[tmpAddress]);
+        // do we increment again after this for program counter? 
+    }
+
+    // BRK - Force Interrupt
+    t("=========================gESgiI")
+    {
+        this->break(this->m_programCounter, this->m_memoryMap[tmpAddress]);
+        // do we increment again after this for program counter? 
+    }
+
+
+
     t("=========================gESgiI")
     {
     // uint8_t instruction = this->m_memoryMap[this->m_programCounter + 1] ||| I don't know yet if this is the value, will need to figure this out in other cases before loadAccumulator 
