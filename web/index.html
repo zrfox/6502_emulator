@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>6502 emulator, running in your browser</title>
+  <meta name="description" content="A 6502 CPU emulator written in C++, compiled to WebAssembly. Run sample programs and watch the registers, flags and memory.">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>6502 emulator</h1>
+      <p class="sub">A C++ 6502 CPU core, compiled to WebAssembly and running in your browser.
+        <a href="https://github.com/zrfox/6502_emulator" target="_blank" rel="noopener">Source ↗</a></p>
+    </div>
+  </header>
+
+  <div class="controls" role="toolbar" aria-label="Emulator controls">
+    <label class="field">Program
+      <select id="program"></select>
+    </label>
+    <button id="run" type="button" class="primary">▶ Run</button>
+    <button id="step" type="button">Step</button>
+    <button id="reset" type="button">Reset</button>
+    <label class="field">Speed
+      <select id="speed">
+        <option value="1700">0.1 MHz</option>
+        <option value="17000" selected>1 MHz</option>
+        <option value="68000">4 MHz</option>
+        <option value="400000">Max</option>
+      </select>
+    </label>
+    <span id="status" class="status" role="status">Loading…</span>
+  </div>
+
+  <main class="grid">
+    <section class="panel screen-panel" aria-labelledby="screen-h">
+      <h2 id="screen-h">Screen <span class="muted">$0200–$05FF</span></h2>
+      <canvas id="screen" width="32" height="32" tabindex="0" aria-label="32 by 32 pixel screen. Focus it to send keys to the program."></canvas>
+      <p id="keys" class="keys" hidden></p>
+      <p id="about" class="about"></p>
+    </section>
+
+    <section class="panel cpu-panel" aria-labelledby="cpu-h">
+      <h2 id="cpu-h">CPU</h2>
+      <dl class="regs">
+        <div><dt>PC</dt><dd id="r-pc">$0000</dd></div>
+        <div><dt>A</dt><dd id="r-a">$00</dd></div>
+        <div><dt>X</dt><dd id="r-x">$00</dd></div>
+        <div><dt>Y</dt><dd id="r-y">$00</dd></div>
+        <div><dt>SP</dt><dd id="r-sp">$FD</dd></div>
+        <div><dt>Cycles</dt><dd id="r-cyc">0</dd></div>
+      </dl>
+      <div class="flags" id="flags" aria-label="Status flags"></div>
+      <p class="next">Next: <code id="next">—</code></p>
+
+      <h2 class="mem-h">Memory
+        <select id="page" aria-label="Memory page">
+          <option value="0">$00 Zero page</option>
+          <option value="1">$01 Stack</option>
+          <option value="2">$02 Screen</option>
+          <option value="6">$06 Program</option>
+        </select>
+      </h2>
+      <div class="mem" id="mem" role="table" aria-label="Memory page as hex bytes"></div>
+    </section>
+
+    <section class="panel source-panel" aria-labelledby="src-h">
+      <h2 id="src-h">Source <span class="muted">assembled to $0600</span></h2>
+      <ol class="source" id="source"></ol>
+    </section>
+  </main>
+</body>
+</html>
