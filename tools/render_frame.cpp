@@ -1,6 +1,10 @@
 // Runs a ROM for a number of frames and saves the last frame as a PNG.
 //
-//   render_frame <rom.nes> [frames = 60] [out.png = frame.png]
+//   render_frame <rom.nes> [frames = 60] [out.png = frame.png] [button@frame ...]
+//
+// Each button@frame holds that controller-1 button for 4 frames starting at that frame, e.g.
+//   render_frame nestest.nes 120 out.png start@30
+// Buttons: a b select start up down left right.
 //
 // Build from a "Developer Command Prompt" in the repository root:
 //   cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBus.cpp Cartridge.cpp CPU_6502.cpp /Fe:render_frame.exe
@@ -8,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -105,12 +110,35 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s <rom.nes> [frames = 60] [out.png = frame.png]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <rom.nes> [frames = 60] [out.png = frame.png] [button@frame ...]\n", argv[0]);
         return 2;
     }
     const std::string romPath = argv[1];
     const int frames = argc > 2 ? std::atoi(argv[2]) : 60;
     const std::string outPath = argc > 3 ? argv[3] : "frame.png";
+
+    struct Press { uint8_t button; int frame; };
+    std::vector<Press> presses;
+    static const struct { const char* name; uint8_t button; } kButtons[] = {
+        { "a", Controller::A }, { "b", Controller::B }, { "select", Controller::Select },
+        { "start", Controller::Start }, { "up", Controller::Up }, { "down", Controller::Down },
+        { "left", Controller::Left }, { "right", Controller::Right },
+    };
+    for (int i = 4; i < argc; i++)
+    {
+        std::string arg = argv[i];
+        size_t at = arg.find('@');
+        uint8_t button = 0;
+        for (const auto& b : kButtons)
+            if (at != std::string::npos && at == std::strlen(b.name) && arg.compare(0, at, b.name) == 0)
+                button = b.button;
+        if (!button)
+        {
+            std::fprintf(stderr, "bad button press '%s' (expected e.g. start@30)\n", arg.c_str());
+            return 2;
+        }
+        presses.push_back({ button, std::atoi(arg.c_str() + at + 1) });
+    }
 
     std::string error;
     std::unique_ptr<Cartridge> cartridge = Cartridge::fromFile(romPath, error);
@@ -123,7 +151,14 @@ int main(int argc, char** argv)
     Nes nes(std::move(cartridge));
     nes.reset();
     for (int i = 0; i < frames; i++)
+    {
+        uint8_t held = 0;
+        for (const Press& p : presses)
+            if (i >= p.frame && i < p.frame + 4)
+                held |= p.button;
+        nes.setButtons(0, held);
         nes.runFrame();
+    }
 
     const uint8_t* frame = nes.ppu().frame();
     const uint32_t* palette = Ppu::masterPalette();

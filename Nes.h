@@ -28,6 +28,9 @@ public:
     // runs until the PPU finishes the current frame (start of the next vblank)
     void runFrame();
 
+    // buttons held on controller `port` (0 or 1): OR of Controller::Button values
+    void setButtons(int port, uint8_t buttons) { m_bus.controller(port).setButtons(buttons); }
+
     CPU_6502& cpu() { return m_cpu; }
     Ppu&      ppu() { return m_ppu; }
     NesBus&   bus() { return m_bus; }

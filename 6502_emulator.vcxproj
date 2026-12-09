@@ -133,6 +133,7 @@
   <ItemGroup>
     <ClInclude Include="Bus.h" />
     <ClInclude Include="Cartridge.h" />
+    <ClInclude Include="Controller.h" />
     <ClInclude Include="CPU_6502.h" />
     <ClInclude Include="Nes.h" />
     <ClInclude Include="NesBus.h" />

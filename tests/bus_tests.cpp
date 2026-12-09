@@ -203,6 +203,80 @@ static void testNesBus()
     CHECK(bus.read(0xC123) == 0x01);
 }
 
+// ---------------------------------------------------------------------------
+// Controllers ($4016 / $4017)
+// ---------------------------------------------------------------------------
+static void testControllers()
+{
+    NesBus bus;
+    bus.controller(0).setButtons(Controller::A | Controller::Start | Controller::Right);
+    bus.controller(1).setButtons(Controller::B | Controller::Down);
+
+    // strobe, then 8 reads in the order A B Select Start Up Down Left Right, then 1s
+    bus.write(0x4016, 1);
+    bus.write(0x4016, 0);
+    const uint8_t expected1[8] = { 1, 0, 0, 1, 0, 0, 0, 1 };
+    const uint8_t expected2[8] = { 0, 1, 0, 0, 0, 1, 0, 0 };
+    for (int i = 0; i < 8; i++)
+    {
+        CHECK((bus.read(0x4016) & 1) == expected1[i]);
+        CHECK((bus.read(0x4017) & 1) == expected2[i]);
+    }
+    CHECK((bus.read(0x4016) & 1) == 1 && (bus.read(0x4016) & 1) == 1);
+    CHECK((bus.read(0x4017) & 1) == 1);
+
+    // buttons pressed after the strobe are not seen until the next strobe
+    bus.write(0x4016, 1);
+    bus.write(0x4016, 0);
+    bus.controller(0).setButtons(Controller::B);
+    CHECK((bus.read(0x4016) & 1) == 1);    // still the latched A
+    CHECK((bus.read(0x4016) & 1) == 0);    // latched B was up
+
+    // while strobe is high every read returns the live A button and nothing shifts
+    bus.write(0x4016, 1);
+    bus.controller(0).setButtons(Controller::A);
+    CHECK((bus.read(0x4016) & 1) == 1 && (bus.read(0x4016) & 1) == 1);
+    bus.controller(0).setButtons(0);
+    CHECK((bus.read(0x4016) & 1) == 0);
+
+    // $4017 writes are the APU frame counter, not a strobe
+    bus.controller(0).setButtons(Controller::A);
+    bus.write(0x4016, 0);                  // latch A
+    bus.read(0x4016);                      // consume A
+    bus.write(0x4017, 1);
+    CHECK((bus.read(0x4016) & 1) == 0);    // continued with B, not reloaded
+
+    // bits 5-7 are open bus: after `LDA $4016` that is $40, the operand's high byte
+    bus.write(0x4016, 1);
+    bus.ram()[0] = 0x40;
+    bus.read(0x0000);
+    CHECK(bus.read(0x4016) == 0x41);
+}
+
+static void testControllerReadByCpu()
+{
+    std::string error;
+    auto image = makeINes(1, 1);
+    // $8000: LDA #1 / STA $4016 / LDA #0 / STA $4016 / LDX #8
+    // loop:  LDA $4016 / LSR A / ROL $00 / DEX / BNE loop / JAM
+    // Result in $00 has A in bit 7 ... Right in bit 0 (the usual polling routine).
+    const uint8_t program[] = {
+        0xA9, 0x01, 0x8D, 0x16, 0x40, 0xA9, 0x00, 0x8D, 0x16, 0x40, 0xA2, 0x08,
+        0xAD, 0x16, 0x40, 0x4A, 0x26, 0x00, 0xCA, 0xD0, 0xF7, 0x02,
+    };
+    for (size_t i = 0; i < sizeof(program); i++)
+        image[16 + i] = program[i];
+    NesBus bus;
+    bus.insertCartridge(load(image, error));
+    bus.controller(0).setButtons(Controller::A | Controller::Up | Controller::Right);
+    CPU_6502 cpu(bus);
+    cpu.m_programCounter = 0x8000;
+    for (int i = 0; i < 100 && !cpu.isJammed(); i++)
+        cpu.executeInstruction();
+    CHECK(cpu.isJammed());
+    CHECK(bus.ram()[0] == 0x89);           // A (bit 7) + Up (bit 3) + Right (bit 0)
+}
+
 static void testOamDmaStall()
 {
     std::string error;
@@ -236,6 +310,8 @@ int main()
     testCpuAccessPattern();
     testCartridgeLoader();
     testNesBus();
+    testControllers();
+    testControllerReadByCpu();
     testOamDmaStall();
 
     std::printf("%d checks, %d failed\n", s_checks, s_failures);

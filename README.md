@@ -3,10 +3,12 @@
 A MOS 6502 CPU emulator in C++17, growing into a Nintendo Entertainment System emulator.
 
 **Status:** the CPU is complete and passes the full `nestest` log, including the undocumented
-opcodes and cycle counts. The NES side has a memory bus, a mapper-0 cartridge loader and a PPU that
-renders background and sprites. There are no controllers, sound or display window yet.
+opcodes and cycle counts. The NES side has a memory bus, a mapper-0 cartridge loader, a PPU that
+renders background and sprites, and standard controllers. There's no sound or display window yet.
 
-![nestest menu rendered by the PPU](docs/nestest.png)
+![nestest's on-screen test menu after pressing Start: every test reports OK](docs/nestest.png)
+
+*nestest's own on-screen test menu, run with a simulated Start press. Every test reports OK.*
 
 ## Architecture
 
@@ -64,7 +66,9 @@ renders background and sprites. There are no controllers, sound or display windo
   | `$0000-$1FFF` | 2 KB RAM, mirrored                                           |
   | `$2000-$3FFF` | PPU registers, mirrored every 8 bytes                        |
   | `$4014`       | OAM DMA: 256 bytes to `$2004`, stalls the CPU 513/514 cycles |
-  | `$4000-$4017` | APU and controllers: *not yet, reads return open bus*        |
+  | `$4016`       | write: strobe both controllers; read: controller 1           |
+  | `$4017`       | read: controller 2                                           |
+  | `$4000-$4015`, `$4017` writes | APU: *not yet; reads return open bus*        |
   | `$4020-$FFFF` | cartridge                                                    |
 
   Addresses that nothing answers return the last value seen on the data bus ("open bus").
@@ -92,11 +96,19 @@ renders background and sprites. There are no controllers, sound or display windo
 - **Output:** `frame()` gives 256×240 colour indices into the 64-colour master palette, and
   `Ppu::masterPalette()` converts them to RGB. Greyscale and the left-column masks are applied.
 
+### Controllers: `Controller`
+
+- **Model:** the standard controller's 8-bit shift register. Writing 1 to `$4016` keeps reloading
+  it with the current buttons. Writing 0 freezes it, and each read then returns the next button,
+  in the order A, B, Select, Start, Up, Down, Left, Right. After those 8, every read returns 1.
+- **Read value:** bit 0 is the button. Bits 5-7 come from open bus (usually `$40`), as on hardware.
+
 ### Console: `Nes`
 
 `Nes` owns the bus, the PPU and the CPU. `step()` runs one CPU instruction, then advances the PPU 3
 dots for every CPU cycle that instruction took, and takes an NMI if the PPU raised one.
-`runFrame()` keeps stepping until the next vblank.
+`runFrame()` keeps stepping until the next vblank. `setButtons(port, buttons)` sets the buttons
+held on a controller.
 
 The PPU is caught up only after each whole instruction, so a PPU register access sees the PPU up to
 about 21 dots early. That's fine for most games. Cycle-exact vblank/NMI test ROMs will need the CPU
@@ -121,8 +133,12 @@ cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBu
 Adding `/fsanitize=address` to the test builds turns any out-of-bounds memory access into a hard
 failure.
 
-- **`render_frame`:** `render_frame <rom.nes> [frames = 60] [out.png = frame.png]` runs a ROM and
-  saves the screen as a PNG.
+- **`render_frame`:** `render_frame <rom.nes> [frames = 60] [out.png = frame.png] [button@frame ...]`
+  runs a ROM and saves the screen as a PNG.
+  - Each `button@frame` holds a controller-1 button (`a b select start up down left right`) for 4
+    frames, starting at that frame.
+  - For example, `render_frame nestest.nes 240 out.png start@30` runs nestest's whole test suite
+    from its menu.
 
 ### Tests
 
@@ -130,26 +146,26 @@ failure.
 |------------------------------|------------------------------------------------------------------------|
 | `nestest` (`main.cpp`)       | Every documented and undocumented opcode: registers, flags, cycle counts (8,991 log lines) |
 | `tests/cpu_tests.cpp`        | Decimal mode (all 262,144 ADC/SBC inputs compared with Bruce Clark's reference), JAM, IRQ timing, PC wrap-around, unstable opcodes |
-| `tests/bus_tests.cpp`        | Exactly which bus accesses each kind of instruction makes, the iNES loader, NES memory map, OAM DMA stall |
+| `tests/bus_tests.cpp`        | Exactly which bus accesses each kind of instruction makes, the iNES loader, NES memory map, controller protocol (including a CPU polling loop), OAM DMA stall |
 | `tests/ppu_tests.cpp`        | PPU registers, vblank/NMI timing, frame length, scrolling, sprites, sprite-0 hit, overflow, NMI reaching the CPU |
 
 ## Plans
 
 In rough order:
 
-1. **Controllers (`$4016`/`$4017`):** the standard controller's shift register. It's small, and
-   it's needed before games (or nestest's own menu) can be played.
-2. **Accuracy test ROMs:** blargg's `ppu_vbl_nmi`, `sprite_hit_tests`, `sprite_overflow_tests`,
+1. **Accuracy test ROMs:** blargg's `ppu_vbl_nmi`, `sprite_hit_tests`, `sprite_overflow_tests`,
    `sprdma_and_dmc_dma` and `instr_test-v5`, run automatically like nestest.
-3. **Finer CPU/PPU timing:** replace whole-instruction catch-up with per-access timing, so the PPU
+2. **Finer CPU/PPU timing:** replace whole-instruction catch-up with per-access timing, so the PPU
    is up to date when the CPU reads `$2002`/`$2007`. Add the CPU's dummy reads, which some test
    ROMs check against `$2007`.
-4. **A window:** SDL2 or Win32 output at 60 Hz with keyboard input, so games run in real time.
-5. **More mappers:** MMC1 (1), UxROM (2), CNROM (3) and MMC3 (4) together cover most of the
+3. **A window:** SDL2 or Win32 output at 60 Hz with keyboard input mapped onto the controllers, so
+   games run in real time.
+4. **More mappers:** MMC1 (1), UxROM (2), CNROM (3) and MMC3 (4) together cover most of the
    library. MMC3 needs the PPU to make its sprite pattern fetches at the real dots, because it
    counts scanlines from them.
-6. **APU (sound):** pulse, triangle, noise and DMC channels, the frame counter, and IRQs.
-7. **Remaining PPU details:** the sprite-overflow hardware bug, the warm-up period after power-on,
+5. **APU (sound):** pulse, triangle, noise and DMC channels, the frame counter, and IRQs. DMC
+   sample fetches can corrupt controller reads on real hardware, and some games work around that.
+6. **Remaining PPU details:** the sprite-overflow hardware bug, the warm-up period after power-on,
    colour emphasis, and `$2007` access during rendering.
 
 ## Files
@@ -161,6 +177,7 @@ In rough order:
 | `NesBus.h/.cpp` | NES CPU memory map, OAM DMA |
 | `Cartridge.h/.cpp` | iNES loader, mappers |
 | `Ppu.h/.cpp` | Picture processing unit |
+| `Controller.h` | Standard controller |
 | `Nes.h/.cpp` | Console: wires everything together |
 | `main.cpp` | nestest runner |
 | `tools/render_frame.cpp` | Runs a ROM and saves a frame as PNG |

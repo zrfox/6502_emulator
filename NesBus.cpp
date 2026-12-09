@@ -13,9 +13,15 @@ uint8_t NesBus::read(uint16_t address)
         if (m_ppu)
             value = m_ppu->cpuRead(address & 0x07);
     }
+    else if (address == 0x4016 || address == 0x4017)
+    {
+        // controller bit in bit 0; bits 5-7 are open bus (usually $40, the high byte of the address),
+        // bits 1-4 are expansion-port lines that read 0 on a stock console
+        value = static_cast<uint8_t>((m_openBus & 0xE0) | m_controllers[address - 0x4016].read());
+    }
     else if (address < 0x4020)
     {
-        // APU / controllers go here
+        // APU goes here
     }
     else if (m_cartridge)
     {
@@ -43,9 +49,15 @@ void NesBus::write(uint16_t address, uint8_t value)
     {
         oamDma(value);
     }
+    else if (address == 0x4016)
+    {
+        // one strobe line for both controller ports ($4017 writes go to the APU frame counter)
+        m_controllers[0].writeStrobe(value);
+        m_controllers[1].writeStrobe(value);
+    }
     else if (address < 0x4020)
     {
-        // APU / controllers go here
+        // APU goes here
     }
     else if (m_cartridge)
     {
