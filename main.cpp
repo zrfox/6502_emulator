@@ -5,11 +5,12 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
-#include <iterator>
+#include <memory>
 #include <string>
-#include <vector>
 
-#include "CPU_6502.h"   // match your header's filename
+#include "CPU_6502.h"
+#include "Cartridge.h"
+#include "NesBus.h"
 
 struct State {
     uint16_t pc;
@@ -64,36 +65,21 @@ int main() {
     const char* logPath = R"(C:\Users\zrfox\Downloads\nestest.log)";
     const bool checkCycles = true;   // set false to ignore cycle counts
 
-    // ---- Load ROM ----
-    std::ifstream romFile(romPath, std::ios::binary);
-    if (!romFile) {
-        std::cerr << "Couldn't open " << romPath << "\n";
+    // ---- Load the cartridge and plug it into the NES bus ----
+    std::string error;
+    std::unique_ptr<Cartridge> cartridge = Cartridge::fromFile(romPath, error);
+    if (!cartridge) {
+        std::cerr << romPath << ": " << error << "\n";
         return 1;
     }
-    std::vector<uint8_t> rom((std::istreambuf_iterator<char>(romFile)),
-        std::istreambuf_iterator<char>());
-
-    if (rom.size() < 16 || std::memcmp(rom.data(), "NES\x1A", 4) != 0) {
-        std::cerr << "Not a valid iNES file\n";
-        return 1;
-    }
-
-    size_t prgSize = rom[4] * 16384;
-    if (prgSize == 0 || rom.size() < 16 + prgSize) {
-        std::cerr << "PRG data missing or truncated\n";
-        return 1;
-    }
-
-    // ---- Build a 64KB memory image with PRG at $8000, mirrored to fill $8000-$FFFF ----
-    std::vector<uint8_t> memory(0x10000, 0);
-    for (size_t addr = 0x8000; addr < 0x10000; addr += prgSize)
-        std::memcpy(&memory[addr], &rom[16], prgSize);
+    NesBus bus;
+    bus.insertCartridge(std::move(cartridge));
 
     // ---- CPU ----
     // Don't call reset(): it would load PC from the reset vector ($C004).
-    CPU_6502 cpu;
-    cpu.m_decimalModeEnabled = false;   // nestest.log comes from an NES (2A03): no BCD arithmetic
-    cpu.assignMemory(memory.data(), memory.size());
+    // nestest's automated mode starts at $C000 instead.
+    CPU_6502 cpu(bus);
+    cpu.m_decimalModeEnabled = false;   // the NES's 2A03 has no BCD arithmetic
     cpu.m_programCounter = 0xC000;
     cpu.m_stackPtr = 0xFD;
     cpu.m_interruptDisable = 1;
@@ -139,6 +125,6 @@ int main() {
 
     std::printf("All %zu log lines matched.\n", lineNum);
     std::printf("Result bytes: $02 = %02X, $03 = %02X (00 00 = pass)\n",
-        cpu.m_memoryMap[0x02], cpu.m_memoryMap[0x03]);
+        bus.ram()[0x02], bus.ram()[0x03]);
     return 0;
 }

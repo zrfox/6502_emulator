@@ -1,5 +1,4 @@
 #include <iostream>
-#include <cstring>
 #include "CPU_6502.h"
 
 // pc by value so the disassembler never touches the real CPU state
@@ -31,17 +30,9 @@ static const uint8_t s_baseCycles[256] = {
         2, 5, 1, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // Fx
 };
 
-CPU_6502::CPU_6502()
+CPU_6502::CPU_6502(Bus& bus)
+    : m_bus(bus)
 {
-    this->m_memoryMap = std::make_unique<uint8_t[]>(0x10000);
-}
-
-// copy memory from file or array to set memoryMap data (never more than the 64 KB address space)
-bool CPU_6502::assignMemory(const uint8_t* rom, size_t size)
-{
-    bool fits = size <= 0x10000;
-    memcpy(this->m_memoryMap.get(), rom, fits ? size : 0x10000);
-    return fits;
 }
 
 // RESET: registers cleared, I set, SP = $FD, PC loaded from the reset vector ($FFFC/$FFFD).
@@ -54,7 +45,7 @@ int CPU_6502::reset()
     m_interruptDisable = 1;
     m_jammed = false;
     m_irqUsesPreviousIFlag = false;
-    m_programCounter = create16Bit(m_memoryMap[0xFFFC], m_memoryMap[0xFFFD]);
+    m_programCounter = create16Bit(read(0xFFFC), read(0xFFFD));
     m_totalCycles += 7;
     return 7;
 }
@@ -85,10 +76,10 @@ uint8_t CPU_6502::decodeBase64(char charB64)
 }
 
 // Read the next operand byte(s) and move PC past them. PC is uint16_t, so a 16-bit operand that
-// starts at $FFFF reads its high byte from $0000 instead of past the end of the 64 KB buffer.
+// starts at $FFFF reads its high byte from $0000.
 uint8_t CPU_6502::fetch8()
 {
-    uint8_t value = this->m_memoryMap[this->m_programCounter];
+    uint8_t value = read(this->m_programCounter);
     this->m_programCounter++;
     return value;
 }
@@ -121,14 +112,14 @@ void CPU_6502::setStatus(uint8_t status)
 // stack lives on page 1 ($0100-$01FF). SP is 8 bit and wraps silently, like the real hardware.
 void CPU_6502::pushStack(uint8_t value)
 {
-    this->m_memoryMap[0x0100 | this->m_stackPtr] = value;
+    write(0x0100 | this->m_stackPtr, value);
     this->m_stackPtr--;
 }
 
 uint8_t CPU_6502::pullStack()
 {
     this->m_stackPtr++;
-    return this->m_memoryMap[0x0100 | this->m_stackPtr];
+    return read(0x0100 | this->m_stackPtr);
 }
 
 // Shared by BRK, IRQ and NMI. Pushes PCH, PCL, status; sets I; loads PC from the vector.
@@ -141,7 +132,7 @@ void CPU_6502::interrupt(uint16_t vectorAddress, bool fromBrk)
     pushStack(getStatus() | (fromBrk ? 0x10 : 0x00));
     m_interruptDisable = 1;
     m_irqUsesPreviousIFlag = false;
-    m_programCounter = create16Bit(m_memoryMap[vectorAddress], m_memoryMap[vectorAddress + 1]);
+    m_programCounter = create16Bit(read(vectorAddress), read(vectorAddress + 1));
 }
 
 // NMI cannot be masked, but a jammed CPU does not respond to anything except reset.
@@ -219,22 +210,20 @@ uint16_t CPU_6502::getIndirectAddress(uint16_t addressOfLowByte)
     uint16_t addressOfHighByte = ((addressOfLowByte & 0xFF) == 0xFF)
         ? (addressOfLowByte & 0xFF00)
         : (addressOfLowByte + 1);
-    return create16Bit(this->m_memoryMap[addressOfLowByte], this->m_memoryMap[addressOfHighByte]);
+    return create16Bit(read(addressOfLowByte), read(addressOfHighByte));
 }
 
 // (Indirect,X): pointer table on zero page, index X added with zero page wrap-around. Always 6 cycles.
 uint16_t CPU_6502::getIndexedIndirectAddress(uint8_t tableAddress, uint8_t offset)
 {
     uint8_t addressAfterOffset = tableAddress + offset;
-    return create16Bit(this->m_memoryMap[addressAfterOffset],
-        this->m_memoryMap[static_cast<uint8_t>(addressAfterOffset + 1)]);
+    return create16Bit(read(addressAfterOffset), read(static_cast<uint8_t>(addressAfterOffset + 1)));
 }
 
 // (Indirect),Y: 16-bit pointer read from zero page (wrapping), then Y added. Page cross checked after adding Y.
 uint16_t CPU_6502::getIndirectIndexedAddress(uint8_t zeroPageLowByte, uint8_t offset, bool& pageCrossed)
 {
-    uint16_t baseAddress = create16Bit(this->m_memoryMap[zeroPageLowByte],
-        this->m_memoryMap[static_cast<uint8_t>(zeroPageLowByte + 1)]);
+    uint16_t baseAddress = create16Bit(read(zeroPageLowByte), read(static_cast<uint8_t>(zeroPageLowByte + 1)));
     uint16_t addressAfterOffset = baseAddress + offset;
     pageCrossed = crossesPage(baseAddress, addressAfterOffset);
     return addressAfterOffset;
@@ -451,7 +440,7 @@ void CPU_6502::storeAndHighBytePlusOne(uint16_t address, uint8_t index, uint8_t 
     uint8_t result = value & static_cast<uint8_t>((baseAddress >> 8) + 1);
     if (pageCrossed)
         address = create16Bit(address & 0xFF, result);
-    this->m_memoryMap[address] = result;
+    write(address, result);
 }
 
 // ---------------------------------------------------------------------------
@@ -612,9 +601,19 @@ int CPU_6502::executeInstruction()
     // IMPLIED mode needs no block: those instructions touch registers/stack directly.
     // That includes the undocumented 1-byte NOPs 1A 3A 5A 7A DA FA.
 
-    // The byte every instruction below reads/modifies. For immediate mode tmpAddress == address of the
-    // literal, so this works for it too. For implied instructions it is simply unused.
-    uint8_t& operand = accumulatorMode ? this->m_accumulator : this->m_memoryMap[tmpAddress];
+    // The byte the instructions below work on. Memory is only read for instructions that really
+    // read it (on the NES a stray read of e.g. $2002 or $2007 changes PPU state): every memory /
+    // immediate mode opcode except the stores (STA STX STY SAX SHA SHX SHY TAS), JMP abs and JSR.
+    // Undocumented NOPs with an operand do read it, like the real chip.
+    // Read-modify-write instructions change this copy; the WRITE-BACK block stores it.
+    uint8_t operand = 0;
+    t("6rv+6rv+6rv+qrv+6ru+6XgC==w/6rv+/rv+6/v+6rP")
+    {
+        operand = read(tmpAddress);
+    }
+    if (accumulatorMode)
+        operand = this->m_accumulator;
+    const uint8_t originalOperand = operand;
 
     // =====================================================================
     // 2. INSTRUCTIONS
@@ -686,17 +685,17 @@ int CPU_6502::executeInstruction()
     // STA  81 85 8D 91 95 99 9D
     t("=====================ICIiIC================")
     {
-        this->m_memoryMap[tmpAddress] = this->m_accumulator;
+        write(tmpAddress, this->m_accumulator);
     }
     // STX  86 8E 96
     t("======================EQ=B=================")
     {
-        this->m_memoryMap[tmpAddress] = this->m_indexRegX;
+        write(tmpAddress, this->m_indexRegX);
     }
     // STY  84 8C 94
     t("======================BEQ==================")
     {
-        this->m_memoryMap[tmpAddress] = this->m_indexRegY;
+        write(tmpAddress, this->m_indexRegY);
     }
 
     // ---- read-modify-write (memory or accumulator via 'operand') ----
@@ -929,7 +928,7 @@ int CPU_6502::executeInstruction()
     // SAX  83 87 8F 97  = store A & X, no flags
     t("=====================gIg=C=================")
     {
-        this->m_memoryMap[tmpAddress] = this->m_accumulator & this->m_indexRegX;
+        write(tmpAddress, this->m_accumulator & this->m_indexRegX);
     }
     // LAS  BB  = A, X and SP all become (mem & SP)
     t("===============================C===========")
@@ -1012,6 +1011,25 @@ int CPU_6502::executeInstruction()
     }
 
     // =====================================================================
+    // WRITE-BACK for read-modify-write instructions
+    // =====================================================================
+    // ASL LSR ROL ROR INC DEC and SLO RLA SRE RRA DCP ISC. The real chip writes the unmodified value
+    // back first and then the new one (mappers such as MMC1 react to that double write).
+    // Accumulator mode (0A 2A 4A 6A) just puts the result in A.
+    t("ITMyIjMxIjMyEjMyITMyID==========IDMyIjMwIjM")
+    {
+        if (accumulatorMode)
+        {
+            this->m_accumulator = operand;
+        }
+        else
+        {
+            write(tmpAddress, originalOperand);
+            write(tmpAddress, operand);
+        }
+    }
+
+    // =====================================================================
     // 3. CYCLE PENALTIES
     // =====================================================================
     // Read instructions in Absolute,X / Absolute,Y / (Indirect),Y take one extra cycle when the index
@@ -1026,6 +1044,9 @@ int CPU_6502::executeInstruction()
     }
 
 #undef t
+
+    // DMA started by a write in this instruction (NES OAM DMA) holds the CPU for a while
+    cycles += m_bus.takeStallCycles(this->m_totalCycles + cycles);
 
     this->m_irqUsesPreviousIFlag = delaysIrq;
     this->m_previousIFlag = interruptDisableBefore;

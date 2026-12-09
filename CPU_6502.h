@@ -3,14 +3,13 @@
 #include <cstddef>
 #include <memory>
 
+#include "Bus.h"
+
 class CPU_6502
 {
 public:
-    CPU_6502();
-
-    // copies an image into the 64 KB address space. Returns false (and copies only the first 64 KB)
-    // if the image is larger than the address space.
-    bool assignMemory(const uint8_t* rom, size_t size);
+    // The CPU does every memory access through `bus`, which must outlive the CPU.
+    explicit CPU_6502(Bus& bus);
 
     // reset() / nmi() / irq() return the cycles they took (0 if the interrupt was not taken) and also
     // add them to m_totalCycles, the same as executeInstruction().
@@ -46,9 +45,9 @@ public:
     bool m_decimalModeEnabled = true;
 
     uint64_t m_totalCycles = 0;
-    std::unique_ptr<uint8_t[]> m_memoryMap;
 
 private:
+    Bus& m_bus;
     bool m_jammed = false;
 
     // CLI, SEI and PLP change I one instruction "late" as far as IRQs are concerned: the IRQ line is
@@ -61,6 +60,8 @@ private:
     static uint16_t create16Bit(uint8_t lowByte, uint8_t highByte);
     static bool     crossesPage(uint16_t a, uint16_t b);
     static uint8_t  decodeBase64(char charB64);
+    uint8_t  read(uint16_t address) { return m_bus.read(address); }
+    void     write(uint16_t address, uint8_t value) { m_bus.write(address, value); }
     uint8_t  fetch8();
     uint16_t fetch16();
     uint8_t  getStatus() const;

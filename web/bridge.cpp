@@ -10,7 +10,9 @@
 
 #include "../CPU_6502.h"
 
-static CPU_6502 cpu;
+// The demo machine is plain 64 KB of RAM, no NES hardware.
+static FlatBus memory;
+static CPU_6502 cpu(memory);
 
 // The demo machine around the CPU: before every instruction a fresh random
 // byte appears at $FE (xorshift32), so programs can read randomness.
@@ -21,7 +23,7 @@ static void tickMachine() {
     rngState ^= rngState << 13;
     rngState ^= rngState >> 17;
     rngState ^= rngState << 5;
-    cpu.m_memoryMap[0xFE] = static_cast<uint8_t>(rngState);
+    memory[0xFE] = static_cast<uint8_t>(rngState);
 }
 
 extern "C" {
@@ -29,7 +31,7 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE void cpu_seed(int seed) { rngState = seed ? static_cast<uint32_t>(seed) : 0x6502C0DE; }
 
 // The CPU's 64 KB address space, $0000-$FFFF.
-EMSCRIPTEN_KEEPALIVE uint8_t* cpu_memory() { return cpu.m_memoryMap.get(); }
+EMSCRIPTEN_KEEPALIVE uint8_t* cpu_memory() { return memory.data(); }
 
 // RESET: registers cleared, PC loaded from the vector at $FFFC/$FFFD.
 EMSCRIPTEN_KEEPALIVE void cpu_reset() { cpu.reset(); }
@@ -44,7 +46,7 @@ EMSCRIPTEN_KEEPALIVE int cpu_step() {
 // The demo treats BRK ($00) as "program finished". A JAM opcode freezes the
 // CPU until reset, so it counts as halted too.
 EMSCRIPTEN_KEEPALIVE int cpu_halted() {
-    return cpu.isJammed() || cpu.m_memoryMap[cpu.m_programCounter] == 0x00;
+    return cpu.isJammed() || memory[cpu.m_programCounter] == 0x00;
 }
 
 // Run instructions until at least `budget` cycles have passed or the CPU halts.
