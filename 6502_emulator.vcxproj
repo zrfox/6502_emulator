@@ -126,13 +126,17 @@
     <ClCompile Include="Cartridge.cpp" />
     <ClCompile Include="CPU_6502.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="Nes.cpp" />
     <ClCompile Include="NesBus.cpp" />
+    <ClCompile Include="Ppu.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Bus.h" />
     <ClInclude Include="Cartridge.h" />
     <ClInclude Include="CPU_6502.h" />
+    <ClInclude Include="Nes.h" />
     <ClInclude Include="NesBus.h" />
+    <ClInclude Include="Ppu.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

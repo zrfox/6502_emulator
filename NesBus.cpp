@@ -10,7 +10,8 @@ uint8_t NesBus::read(uint16_t address)
     }
     else if (address < 0x4000)
     {
-        // PPU registers ($2000 + address % 8) go here
+        if (m_ppu)
+            value = m_ppu->cpuRead(address & 0x07);
     }
     else if (address < 0x4020)
     {
@@ -35,7 +36,8 @@ void NesBus::write(uint16_t address, uint8_t value)
     }
     else if (address < 0x4000)
     {
-        // PPU registers ($2000 + address % 8) go here
+        if (m_ppu)
+            m_ppu->cpuWrite(address & 0x07, value);
     }
     else if (address == 0x4014)
     {

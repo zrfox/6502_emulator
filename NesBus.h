@@ -4,10 +4,11 @@
 
 #include "Bus.h"
 #include "Cartridge.h"
+#include "Ppu.h"
 
 // The NES CPU address space:
 //   $0000-$07FF  2 KB internal RAM, mirrored up to $1FFF
-//   $2000-$2007  PPU registers, mirrored every 8 bytes up to $3FFF   (no PPU yet: open bus)
+//   $2000-$2007  PPU registers, mirrored every 8 bytes up to $3FFF
 //   $4000-$4013  APU                                                 (not yet: open bus)
 //   $4014        OAM DMA: copies a 256-byte page to PPU $2004, stalls the CPU 513/514 cycles
 //   $4015        APU status, $4016/$4017 controllers                  (not yet: open bus)
@@ -21,6 +22,9 @@ public:
     void insertCartridge(std::unique_ptr<Cartridge> cartridge) { m_cartridge = std::move(cartridge); }
     Cartridge* cartridge() { return m_cartridge.get(); }
 
+    // the PPU behind $2000-$3FFF (not owned). Without one those addresses are open bus.
+    void connectPpu(Ppu* ppu) { m_ppu = ppu; }
+
     uint8_t read(uint16_t address) override;
     void    write(uint16_t address, uint8_t value) override;
     int     takeStallCycles(uint64_t cpuCycleCount) override;
@@ -33,6 +37,7 @@ private:
 
     uint8_t m_ram[0x800] = {};
     std::unique_ptr<Cartridge> m_cartridge;
+    Ppu*    m_ppu = nullptr;
     uint8_t m_openBus = 0;
     bool    m_dmaPending = false;
 };
