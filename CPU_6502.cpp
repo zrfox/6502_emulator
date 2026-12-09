@@ -6,27 +6,29 @@
 int disassemble6502(unsigned char* codeBuffer, int pc);
 
 // ---------------------------------------------------------------------------
-// Base cycle count per opcode (before page-cross / branch-taken penalties).
-// 0 = undocumented opcode (currently treated as a 1-byte NOP that costs nothing).
+// Base cycle count per opcode (before page-cross / branch-taken penalties), NMOS 6502,
+// undocumented opcodes included.
+// JAM opcodes ($02, $12, ...) are listed as 1: a jammed CPU is frozen, and every call to
+// executeInstruction() just lets one more cycle pass, so cycle-budgeted run loops still end.
 // ---------------------------------------------------------------------------
 static const uint8_t s_baseCycles[256] = {
     //  0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F
-        7, 6, 0, 0, 0, 3, 5, 0, 3, 2, 2, 0, 0, 4, 6, 0, // 0x
-        2, 5, 0, 0, 0, 4, 6, 0, 2, 4, 0, 0, 0, 4, 7, 0, // 1x
-        6, 6, 0, 0, 3, 3, 5, 0, 4, 2, 2, 0, 4, 4, 6, 0, // 2x
-        2, 5, 0, 0, 0, 4, 6, 0, 2, 4, 0, 0, 0, 4, 7, 0, // 3x
-        6, 6, 0, 0, 0, 3, 5, 0, 3, 2, 2, 0, 3, 4, 6, 0, // 4x
-        2, 5, 0, 0, 0, 4, 6, 0, 2, 4, 0, 0, 0, 4, 7, 0, // 5x
-        6, 6, 0, 0, 0, 3, 5, 0, 4, 2, 2, 0, 5, 4, 6, 0, // 6x
-        2, 5, 0, 0, 0, 4, 6, 0, 2, 4, 0, 0, 0, 4, 7, 0, // 7x
-        0, 6, 0, 0, 3, 3, 3, 0, 2, 0, 2, 0, 4, 4, 4, 0, // 8x
-        2, 6, 0, 0, 4, 4, 4, 0, 2, 5, 2, 0, 0, 5, 0, 0, // 9x
-        2, 6, 2, 0, 3, 3, 3, 0, 2, 2, 2, 0, 4, 4, 4, 0, // Ax
-        2, 5, 0, 0, 4, 4, 4, 0, 2, 4, 2, 0, 4, 4, 4, 0, // Bx
-        2, 6, 0, 0, 3, 3, 5, 0, 2, 2, 2, 0, 4, 4, 6, 0, // Cx
-        2, 5, 0, 0, 0, 4, 6, 0, 2, 4, 0, 0, 0, 4, 7, 0, // Dx
-        2, 6, 0, 0, 3, 3, 5, 0, 2, 2, 2, 0, 4, 4, 6, 0, // Ex
-        2, 5, 0, 0, 0, 4, 6, 0, 2, 4, 0, 0, 0, 4, 7, 0, // Fx
+        7, 6, 1, 8, 3, 3, 5, 5, 3, 2, 2, 2, 4, 4, 6, 6, // 0x
+        2, 5, 1, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // 1x
+        6, 6, 1, 8, 3, 3, 5, 5, 4, 2, 2, 2, 4, 4, 6, 6, // 2x
+        2, 5, 1, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // 3x
+        6, 6, 1, 8, 3, 3, 5, 5, 3, 2, 2, 2, 3, 4, 6, 6, // 4x
+        2, 5, 1, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // 5x
+        6, 6, 1, 8, 3, 3, 5, 5, 4, 2, 2, 2, 5, 4, 6, 6, // 6x
+        2, 5, 1, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // 7x
+        2, 6, 2, 6, 3, 3, 3, 3, 2, 2, 2, 2, 4, 4, 4, 4, // 8x
+        2, 6, 1, 6, 4, 4, 4, 4, 2, 5, 2, 5, 5, 5, 5, 5, // 9x
+        2, 6, 2, 6, 3, 3, 3, 3, 2, 2, 2, 2, 4, 4, 4, 4, // Ax
+        2, 5, 1, 5, 4, 4, 4, 4, 2, 4, 2, 4, 4, 4, 4, 4, // Bx
+        2, 6, 2, 8, 3, 3, 5, 5, 2, 2, 2, 2, 4, 4, 6, 6, // Cx
+        2, 5, 1, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // Dx
+        2, 6, 2, 8, 3, 3, 5, 5, 2, 2, 2, 2, 4, 4, 6, 6, // Ex
+        2, 5, 1, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // Fx
 };
 
 CPU_6502::CPU_6502()
@@ -34,20 +36,27 @@ CPU_6502::CPU_6502()
     this->m_memoryMap = std::make_unique<uint8_t[]>(0x10000);
 }
 
-// copy memory from file or array to set memoryMap data
-void CPU_6502::assignMemory(uint8_t* rom, size_t size)
+// copy memory from file or array to set memoryMap data (never more than the 64 KB address space)
+bool CPU_6502::assignMemory(const uint8_t* rom, size_t size)
 {
-    memcpy(this->m_memoryMap.get(), rom, size);
+    bool fits = size <= 0x10000;
+    memcpy(this->m_memoryMap.get(), rom, fits ? size : 0x10000);
+    return fits;
 }
 
-// Power-on / RESET: registers cleared, I set, SP = $FD, PC loaded from the reset vector ($FFFC/$FFFD)
-void CPU_6502::reset()
+// RESET: registers cleared, I set, SP = $FD, PC loaded from the reset vector ($FFFC/$FFFD).
+// Takes 7 cycles. Also the only way out of a JAM.
+int CPU_6502::reset()
 {
     m_accumulator = m_indexRegX = m_indexRegY = 0;
     m_stackPtr = 0xFD;
     m_carry = m_zero = m_decimal = m_overflow = m_negative = 0;
     m_interruptDisable = 1;
+    m_jammed = false;
+    m_irqUsesPreviousIFlag = false;
     m_programCounter = create16Bit(m_memoryMap[0xFFFC], m_memoryMap[0xFFFD]);
+    m_totalCycles += 7;
+    return 7;
 }
 
 // ---------------------------------------------------------------------------
@@ -73,6 +82,22 @@ uint8_t CPU_6502::decodeBase64(char charB64)
         : (charB64 == '+') ? 62
         : (charB64 == '/') ? 63
         : 0;
+}
+
+// Read the next operand byte(s) and move PC past them. PC is uint16_t, so a 16-bit operand that
+// starts at $FFFF reads its high byte from $0000 instead of past the end of the 64 KB buffer.
+uint8_t CPU_6502::fetch8()
+{
+    uint8_t value = this->m_memoryMap[this->m_programCounter];
+    this->m_programCounter++;
+    return value;
+}
+
+uint16_t CPU_6502::fetch16()
+{
+    uint8_t lowByte = fetch8();
+    uint8_t highByte = fetch8();
+    return create16Bit(lowByte, highByte);
 }
 
 // Status byte layout: N V 1 B D I Z C
@@ -115,22 +140,29 @@ void CPU_6502::interrupt(uint16_t vectorAddress, bool fromBrk)
     pushStack(returnAddress & 0xFF);
     pushStack(getStatus() | (fromBrk ? 0x10 : 0x00));
     m_interruptDisable = 1;
+    m_irqUsesPreviousIFlag = false;
     m_programCounter = create16Bit(m_memoryMap[vectorAddress], m_memoryMap[vectorAddress + 1]);
 }
 
-void CPU_6502::nmi()
+// NMI cannot be masked, but a jammed CPU does not respond to anything except reset.
+int CPU_6502::nmi()
 {
+    if (m_jammed)
+        return 0;
     interrupt(0xFFFA, false);
     m_totalCycles += 7;
+    return 7;
 }
 
-void CPU_6502::irq()
+// IRQ is level triggered: call it before each instruction for as long as the line is held low.
+int CPU_6502::irq()
 {
-    if (!m_interruptDisable)
-    {
-        interrupt(0xFFFE, false);
-        m_totalCycles += 7;
-    }
+    uint8_t interruptDisable = m_irqUsesPreviousIFlag ? m_previousIFlag : m_interruptDisable;
+    if (m_jammed || interruptDisable)
+        return 0;
+    interrupt(0xFFFE, false);
+    m_totalCycles += 7;
+    return 7;
 }
 
 // ---------------------------------------------------------------------------
@@ -211,7 +243,7 @@ uint16_t CPU_6502::getIndirectIndexedAddress(uint8_t zeroPageLowByte, uint8_t of
 // ---------------------------------------------------------------------------
 // Instruction functions
 // ---------------------------------------------------------------------------
-void CPU_6502::addWithCarry(uint8_t valueFromMemory)
+void CPU_6502::addBinary(uint8_t valueFromMemory)
 {
     uint16_t sum = static_cast<uint16_t>(this->m_accumulator) + valueFromMemory + this->m_carry;
     uint8_t result = sum & 0xFF;
@@ -221,10 +253,53 @@ void CPU_6502::addWithCarry(uint8_t valueFromMemory)
     setZeroNegative(this->m_accumulator);
 }
 
-// A - M - (1-C)  ==  A + ~M + C, so SBC is just ADC with the operand inverted (flags come out right too)
+// Decimal mode follows the NMOS 6502 exactly, including its odd flags:
+//   Z comes from the plain binary sum, N and V from the sum after the low digit is fixed up
+//   but before the high digit is, and C from the fully corrected BCD result.
+void CPU_6502::addWithCarry(uint8_t valueFromMemory)
+{
+    if (!(this->m_decimal && this->m_decimalModeEnabled))
+    {
+        addBinary(valueFromMemory);
+        return;
+    }
+
+    uint8_t a = this->m_accumulator;
+    int low = (a & 0x0F) + (valueFromMemory & 0x0F) + this->m_carry;
+    if (low >= 0x0A)
+        low = ((low + 0x06) & 0x0F) + 0x10;
+    int sum = (a & 0xF0) + (valueFromMemory & 0xF0) + low;   // can reach $1xx
+
+    setZero(static_cast<uint8_t>(a + valueFromMemory + this->m_carry));
+    setNegative(static_cast<uint8_t>(sum));
+    setOverflow(a, valueFromMemory, static_cast<uint8_t>(sum));
+    if (sum >= 0xA0)
+        sum += 0x60;
+    setCarry(sum >= 0x100);
+    this->m_accumulator = static_cast<uint8_t>(sum);
+}
+
+// A - M - (1-C)  ==  A + ~M + C, so binary SBC is just ADC with the operand inverted (flags come out
+// right too). In decimal mode the NMOS 6502 sets every flag exactly as binary SBC would; only A differs.
 void CPU_6502::subtractWithCarry(uint8_t valueFromMemory)
 {
-    addWithCarry(valueFromMemory ^ 0xFF);
+    if (!(this->m_decimal && this->m_decimalModeEnabled))
+    {
+        addBinary(valueFromMemory ^ 0xFF);
+        return;
+    }
+
+    uint8_t a = this->m_accumulator;
+    int borrow = 1 - this->m_carry;
+    int low = (a & 0x0F) - (valueFromMemory & 0x0F) - borrow;
+    if (low < 0)
+        low = ((low - 0x06) & 0x0F) - 0x10;
+    int result = (a & 0xF0) - (valueFromMemory & 0xF0) + low;
+    if (result < 0)
+        result -= 0x60;
+
+    addBinary(valueFromMemory ^ 0xFF);   // flags
+    this->m_accumulator = static_cast<uint8_t>(result);
 }
 
 void CPU_6502::logicalAnd(uint8_t valueFromMemory)
@@ -333,6 +408,52 @@ void CPU_6502::brkForceInterrupt()
     interrupt(0xFFFE, true);
 }
 
+// ARR ($6B): A = (A & imm) ROR 1, with its own flag rules (NMOS, as documented by VICE / "No More Secrets").
+// Binary:  N/Z from the result, C = bit 6, V = bit 6 XOR bit 5.
+// Decimal: N = old C, Z and V from the binary result, then each digit gets a BCD-style fix-up and
+//          C is set if the high digit was fixed.
+void CPU_6502::andRotateRight(uint8_t immediate)
+{
+    uint8_t andResult = this->m_accumulator & immediate;
+    uint8_t result = (andResult >> 1) | (this->m_carry << 7);
+
+    if (!(this->m_decimal && this->m_decimalModeEnabled))
+    {
+        setZeroNegative(result);
+        this->m_carry = (result >> 6) & 1;
+        this->m_overflow = ((result >> 6) ^ (result >> 5)) & 1;
+        this->m_accumulator = result;
+        return;
+    }
+
+    this->m_negative = this->m_carry;
+    setZero(result);
+    this->m_overflow = ((andResult ^ result) & 0x40) ? 1 : 0;
+    if ((andResult & 0x0F) + (andResult & 0x01) > 0x05)
+        result = (result & 0xF0) | ((result + 0x06) & 0x0F);
+    if ((andResult & 0xF0) + (andResult & 0x10) > 0x50)
+    {
+        result = (result & 0x0F) | ((result + 0x60) & 0xF0);
+        this->m_carry = 1;
+    }
+    else
+    {
+        this->m_carry = 0;
+    }
+    this->m_accumulator = result;
+}
+
+// SHA / SHX / SHY / TAS: store (value & (high byte of the BASE address + 1)). If the index crossed a
+// page, the real chip also uses that same value as the high byte of the address it writes to.
+void CPU_6502::storeAndHighBytePlusOne(uint16_t address, uint8_t index, uint8_t value, bool pageCrossed)
+{
+    uint16_t baseAddress = address - index;
+    uint8_t result = value & static_cast<uint8_t>((baseAddress >> 8) + 1);
+    if (pageCrossed)
+        address = create16Bit(address & 0xFF, result);
+    this->m_memoryMap[address] = result;
+}
+
 // ---------------------------------------------------------------------------
 // Debug helper: prints every opcode a pattern selects, so new strings can be checked.
 // ---------------------------------------------------------------------------
@@ -356,11 +477,19 @@ void CPU_6502::dumpPattern(const char* pattern)
 //   1. address-mode blocks  -> tmpAddress / operand / pageCrossed  (PC moved past operands)
 //   2. instruction blocks   -> do the work using operand / tmpAddress
 //   3. cycle penalties      -> page-cross table (branch penalties are added in the relative block)
+//
+// All 256 opcodes are implemented: the 151 documented ones plus the NMOS undocumented ones
+// (names as in the "NMOS 6510 Unintended Opcodes" document; nestest calls ISC "ISB").
 // ---------------------------------------------------------------------------
 int CPU_6502::executeInstruction()
 {
-    uint8_t opcode = this->m_memoryMap[this->m_programCounter];
-    this->m_programCounter++;
+    if (this->m_jammed)
+    {
+        this->m_totalCycles += 1;
+        return 1;
+    }
+
+    uint8_t opcode = fetch8();
 
     // which base64 char holds this opcode's bit, and which bit inside that char
     uint8_t index = opcode / 6;
@@ -374,6 +503,8 @@ int CPU_6502::executeInstruction()
     uint16_t tmpAddress = 0;      // effective address of the operand (for memory modes)
     bool     pageCrossed = false;  // set by the indexed modes, used for the +1 cycle penalty
     bool     accumulatorMode = false;  // ASL/LSR/ROL/ROR A
+    bool     delaysIrq = false;    // CLI / SEI / PLP: see m_irqUsesPreviousIFlag
+    uint8_t  interruptDisableBefore = this->m_interruptDisable;
     int      cycles = s_baseCycles[opcode];
 
     // =====================================================================
@@ -381,80 +512,73 @@ int CPU_6502::executeInstruction()
     // =====================================================================
 
     // IMMEDIATE - the operand byte itself is the value, so its address is simply PC
-    t("=I====g=====C====I========QBC===BI===Eg====")
+    //   documented: 09 29 49 69 A0 A2 A9 C0 C9 E0 E9
+    //   undocumented: 0B 2B 4B 6B 8B AB CB EB, NOP #: 80 82 89 C2 E2
+    t("=o====gC====K====o===UgC==QBK===Fo===UgC===")
     {
         tmpAddress = this->m_programCounter;
         this->m_programCounter++;
     }
 
     // ZERO PAGE - one byte operand, high byte of the address is $00
-    t("gB====H====Y====gB====H====c====wB====H====")
+    //   undocumented: x7 column, NOP zp: 04 44 64
+    t("wD====P====8====wD====P====8====wD====P====")
     {
-        tmpAddress = static_cast<uint16_t>(this->m_memoryMap[this->m_programCounter]);
-        this->m_programCounter++;
+        tmpAddress = fetch8();
     }
 
     // ZERO PAGE,X - wraps inside page zero, never a page-cross penalty
-    t("===Y====gB====G====Y====w=====D====Y====gB=")
+    //   undocumented: 17 37 57 77 D7 F7, NOP zp,X: 14 34 54 74 D4 F4
+    t("===8====wD====P====8====w=====D====8====wD=")
     {
-        tmpAddress = getZeroPageOffsetAddress(this->m_memoryMap[this->m_programCounter], this->m_indexRegX);
-        this->m_programCounter++;
+        tmpAddress = getZeroPageOffsetAddress(fetch8(), this->m_indexRegX);
     }
 
-    // ZERO PAGE,Y - only LDX ($B6) and STX ($96)
-    t("=========================B====E============")
+    // ZERO PAGE,Y - LDX ($B6), STX ($96), LAX ($B7), SAX ($97)
+    t("=========================D====M============")
     {
-        tmpAddress = getZeroPageOffsetAddress(this->m_memoryMap[this->m_programCounter], this->m_indexRegY);
-        this->m_programCounter++;
+        tmpAddress = getZeroPageOffsetAddress(fetch8(), this->m_indexRegY);
     }
 
     // ABSOLUTE - two byte operand, low byte first. Includes JSR ($20) and JMP abs ($4C).
-    t("==G==E=c====wB====G====c====wB====H====c===")
+    //   undocumented: xF column (except 9F BF), NOP abs: 0C
+    t("==P==E=8====wD====O====8====wD====P====8===")
     {
-        tmpAddress = create16Bit(this->m_memoryMap[this->m_programCounter],
-            this->m_memoryMap[this->m_programCounter + 1]);
-        this->m_programCounter += 2;
+        tmpAddress = fetch16();
     }
 
     // ABSOLUTE,X
-    t("====gB====G====Y====gB====C====M====gB====G")
+    //   undocumented: 1F 3F 5F 7F DF FF, SHY 9C, NOP abs,X: 1C 3C 5C 7C DC FC
+    t("====wD====P====8====wD====D====M====wD====P")
     {
-        uint16_t baseAddress = create16Bit(this->m_memoryMap[this->m_programCounter],
-            this->m_memoryMap[this->m_programCounter + 1]);
-        tmpAddress = getAbsoluteOffsetAddress(baseAddress, this->m_indexRegX, pageCrossed);
-        this->m_programCounter += 2;
+        tmpAddress = getAbsoluteOffsetAddress(fetch16(), this->m_indexRegX, pageCrossed);
     }
 
     // ABSOLUTE,Y
-    t("====C====I====g=====C====I====gQ====C====I=")
+    //   undocumented: 1B 3B 5B 7B DB FB, TAS 9B, LAS BB, SHX 9E, SHA 9F, LAX BF
+    t("====K====o====gC====K====oM===gy====K====o=")
     {
-        uint16_t baseAddress = create16Bit(this->m_memoryMap[this->m_programCounter],
-            this->m_memoryMap[this->m_programCounter + 1]);
-        tmpAddress = getAbsoluteOffsetAddress(baseAddress, this->m_indexRegY, pageCrossed);
-        this->m_programCounter += 2;
+        tmpAddress = getAbsoluteOffsetAddress(fetch16(), this->m_indexRegY, pageCrossed);
     }
 
     // INDIRECT - JMP ($6C) only. The JMP block below does the actual jump.
     t("==================B========================")
     {
-        uint16_t addressOfIndirectLowByte = create16Bit(this->m_memoryMap[this->m_programCounter],
-            this->m_memoryMap[this->m_programCounter + 1]);
-        tmpAddress = getIndirectAddress(addressOfIndirectLowByte);
-        this->m_programCounter += 2;
+        tmpAddress = getIndirectAddress(fetch16());
     }
 
-    // (INDIRECT,X) - "indexed indirect", always 6 cycles
-    t("C====I====g=====C====I====g=====C====I=====")
+    // (INDIRECT,X) - "indexed indirect", never a page-cross penalty
+    //   undocumented: x3 column of the even rows (03 23 ... E3)
+    t("K====o====gC====K====o====gC====K====o=====")
     {
-        tmpAddress = getIndexedIndirectAddress(this->m_memoryMap[this->m_programCounter], this->m_indexRegX);
-        this->m_programCounter++;
+        tmpAddress = getIndexedIndirectAddress(fetch8(), this->m_indexRegX);
     }
 
     // (INDIRECT),Y - "indirect indexed", page cross checked after adding Y
-    t("==g=====C====I====g=====C====I====g=====C==")
+    //   undocumented: x3 column of the odd rows (13 33 ... F3)
+    t("==gC====K====o====gC====K====o====gC====K==")
     {
-        tmpAddress = getIndirectIndexedAddress(this->m_memoryMap[this->m_programCounter], this->m_indexRegY, pageCrossed);
-        this->m_programCounter++;
+        tmpAddress = getIndirectIndexedAddress(fetch8(), this->m_indexRegY, pageCrossed);
     }
 
     // ACCUMULATOR - ASL/LSR/ROL/ROR A. 'operand' below will alias the accumulator.
@@ -473,8 +597,7 @@ int CPU_6502::executeInstruction()
         static const uint8_t flagShiftMap[4] = { 7, 6, 0, 1 };   // N, V, C, Z bit positions in the status byte
         uint8_t valueToMatch = (opcode >> 5) & 1;
         uint8_t flag = (getStatus() >> flagShiftMap[opcode >> 6]) & 1;
-        int8_t  offset = static_cast<int8_t>(this->m_memoryMap[this->m_programCounter]);
-        this->m_programCounter++;
+        int8_t  offset = static_cast<int8_t>(fetch8());
 
         if (flag == valueToMatch)
         {
@@ -487,6 +610,7 @@ int CPU_6502::executeInstruction()
     }
 
     // IMPLIED mode needs no block: those instructions touch registers/stack directly.
+    // That includes the undocumented 1-byte NOPs 1A 3A 5A 7A DA FA.
 
     // The byte every instruction below reads/modifies. For immediate mode tmpAddress == address of the
     // literal, so this works for it too. For implied instructions it is simply unused.
@@ -517,8 +641,8 @@ int CPU_6502::executeInstruction()
     {
         addWithCarry(operand);
     }
-    // SBC  E1 E5 E9 ED F1 F5 F9 FD
-    t("=====================================IiIiIC")
+    // SBC  E1 E5 E9 ED F1 F5 F9 FD, and the undocumented duplicate EB
+    t("=====================================IiKiIC")
     {
         subtractWithCarry(operand);
     }
@@ -677,10 +801,11 @@ int CPU_6502::executeInstruction()
     {
         loadRegister(this->m_accumulator, pullStack());
     }
-    // PLP  28 - B bit in the pulled byte is ignored
+    // PLP  28 - B bit in the pulled byte is ignored. The new I only applies to IRQs one instruction later.
     t("======Q====================================")
     {
         setStatus(pullStack());
+        delaysIrq = true;
     }
 
     // ---- jumps / subroutines / interrupts ----
@@ -699,7 +824,7 @@ int CPU_6502::executeInstruction()
     {
         returnFromSubroutine();
     }
-    // RTI  40
+    // RTI  40 - unlike PLP, the restored I takes effect immediately
     t("==========Q================================")
     {
         returnFromInterrupt();
@@ -721,15 +846,17 @@ int CPU_6502::executeInstruction()
     {
         this->m_carry = 1;
     }
-    // CLI  58
+    // CLI  58 - the new I only applies to IRQs one instruction later
     t("==============Q============================")
     {
         this->m_interruptDisable = 0;
+        delaysIrq = true;
     }
-    // SEI  78
+    // SEI  78 - the new I only applies to IRQs one instruction later
     t("====================B======================")
     {
         this->m_interruptDisable = 1;
+        delaysIrq = true;
     }
     // CLV  B8
     t("==============================Q============")
@@ -741,28 +868,167 @@ int CPU_6502::executeInstruction()
     {
         this->m_decimal = 0;
     }
-    // SED  F8 (NES ignores decimal mode, but the flag itself still exists)
+    // SED  F8
     t("=========================================E=")
     {
         this->m_decimal = 1;
     }
 
-    // NOP (EA): nothing to do, its 2 cycles come from the table.
+    // NOP (EA) and all undocumented NOPs: nothing to do. Their operands were already skipped by the
+    // address-mode blocks, and their cycles (incl. the abs,X page-cross penalty) come from the tables.
+
+    // =====================================================================
+    // UNDOCUMENTED INSTRUCTIONS (NMOS 6502)
+    // =====================================================================
+
+    // ---- stable read-modify-write combos: do the RMW on memory, then the ALU op with the new value ----
+    // SLO  03 07 0F 13 17 1B 1F  = ASL mem, then ORA
+    t("ICIiIC=====================================")
+    {
+        arithmeticShiftLeft(operand);
+        logicalInclusiveOr(this->m_accumulator, operand);
+    }
+    // RLA  23 27 2F 33 37 3B 3F  = ROL mem, then AND
+    t("=====gIgIiI================================")
+    {
+        rotateLeft(operand);
+        logicalAnd(operand);
+    }
+    // SRE  43 47 4F 53 57 5B 5F  = LSR mem, then EOR
+    t("===========i=iIi===========================")
+    {
+        logicalShiftRight(operand);
+        logicalExclusiveOr(this->m_accumulator, operand);
+    }
+    // RRA  63 67 6F 73 77 7B 7F  = ROR mem, then ADC (using the carry the ROR produced)
+    t("================ICIiIC=====================")
+    {
+        rotateRight(operand);
+        addWithCarry(operand);
+    }
+    // DCP  C3 C7 CF D3 D7 DB DF  = DEC mem, then CMP
+    t("================================ICIiIC=====")
+    {
+        operand--;
+        compare(this->m_accumulator, operand);
+    }
+    // ISC  E3 E7 EF F3 F7 FB FF  = INC mem, then SBC
+    t("=====================================gIgIiI")
+    {
+        operand++;
+        subtractWithCarry(operand);
+    }
+
+    // ---- stable loads / stores ----
+    // LAX  A3 A7 AF B3 B7 BF  = LDA + LDX with the same value
+    t("===========================i=iIg===========")
+    {
+        loadRegister(this->m_accumulator, operand);
+        this->m_indexRegX = this->m_accumulator;
+    }
+    // SAX  83 87 8F 97  = store A & X, no flags
+    t("=====================gIg=C=================")
+    {
+        this->m_memoryMap[tmpAddress] = this->m_accumulator & this->m_indexRegX;
+    }
+    // LAS  BB  = A, X and SP all become (mem & SP)
+    t("===============================C===========")
+    {
+        uint8_t value = operand & this->m_stackPtr;
+        this->m_stackPtr = value;
+        this->m_indexRegX = value;
+        loadRegister(this->m_accumulator, value);
+    }
+
+    // ---- immediate-only combos ----
+    // ANC  0B 2B  = AND #imm, then C = N (bit 7 of the result)
+    t("=g=====C===================================")
+    {
+        logicalAnd(operand);
+        this->m_carry = this->m_negative;
+    }
+    // ALR  4B  = AND #imm, then LSR A
+    t("============I==============================")
+    {
+        logicalAnd(operand);
+        logicalShiftRight(this->m_accumulator);
+    }
+    // ARR  6B  = AND #imm, then ROR A, with its own C/V rules
+    t("=================g=========================")
+    {
+        andRotateRight(operand);
+    }
+    // SBX  CB  = X = (A & X) - imm, C/Z/N like CMP. No borrow in, never decimal.
+    t("=================================g=========")
+    {
+        uint8_t aAndX = this->m_accumulator & this->m_indexRegX;
+        compare(aAndX, operand);
+        this->m_indexRegX = aAndX - operand;
+    }
+    // ANE / XAA  8B  = A = (A | magic) & X & imm. Unstable on real chips: "magic" varies with chip and
+    // temperature. $EE is the common value used by VICE and most test suites.
+    t("=======================C===================")
+    {
+        loadRegister(this->m_accumulator, (this->m_accumulator | 0xEE) & this->m_indexRegX & operand);
+    }
+    // LXA  AB  = A = X = (A | magic) & imm. Unstable like ANE, same magic constant.
+    t("============================I==============")
+    {
+        loadRegister(this->m_accumulator, (this->m_accumulator | 0xEE) & operand);
+        this->m_indexRegX = this->m_accumulator;
+    }
+
+    // ---- unstable "& (high byte + 1)" stores ----
+    // SHA / AHX  93 9F  = store A & X & (H+1)
+    t("========================I=I================")
+    {
+        storeAndHighBytePlusOne(tmpAddress, this->m_indexRegY,
+            this->m_accumulator & this->m_indexRegX, pageCrossed);
+    }
+    // TAS / SHS  9B  = SP = A & X, then store SP & (H+1)
+    t("=========================g=================")
+    {
+        this->m_stackPtr = this->m_accumulator & this->m_indexRegX;
+        storeAndHighBytePlusOne(tmpAddress, this->m_indexRegY, this->m_stackPtr, pageCrossed);
+    }
+    // SHY  9C  = store Y & (H+1)   (abs,X)
+    t("==========================B================")
+    {
+        storeAndHighBytePlusOne(tmpAddress, this->m_indexRegX, this->m_indexRegY, pageCrossed);
+    }
+    // SHX  9E  = store X & (H+1)   (abs,Y)
+    t("==========================E================")
+    {
+        storeAndHighBytePlusOne(tmpAddress, this->m_indexRegY, this->m_indexRegX, pageCrossed);
+    }
+
+    // ---- JAM / KIL ----
+    // 02 12 22 32 42 52 62 72 92 B2 D2 F2: the CPU locks up. PC stays on the JAM opcode, interrupts are
+    // ignored, and only reset() gets it running again.
+    t("E==B=Q==E==B=Q==E==B====E====Q=====B====E==")
+    {
+        this->m_jammed = true;
+        this->m_programCounter--;
+    }
 
     // =====================================================================
     // 3. CYCLE PENALTIES
     // =====================================================================
     // Read instructions in Absolute,X / Absolute,Y / (Indirect),Y take one extra cycle when the index
-    // crosses a page: 11 19 1D 31 39 3D 51 59 5D 71 79 7D B1 B9 BC BD BE D1 D9 DD F1 F9 FD.
-    // Stores (91 99 9D) and read-modify-write instructions (1E 3E 5E 7E DE FE) always pay the
-    // extra cycle, which is already baked into s_baseCycles, so they are NOT in this string.
-    t("==g=i===CIC==IgI==g=i========Igc==g=i===CIC")
+    // crosses a page: 11 19 1D 31 39 3D 51 59 5D 71 79 7D B1 B9 BC BD BE D1 D9 DD F1 F9 FD,
+    // plus the undocumented reads LAX B3 BF, LAS BB and NOP abs,X 1C 3C 5C 7C DC FC.
+    // Stores and read-modify-write instructions always pay the extra cycle, which is already baked
+    // into s_baseCycles, so they are NOT in this string.
+    t("==g=y===CID==IgM==g=y========og+==g=y===CID")
     {
         if (pageCrossed)
             cycles += 1;
     }
 
 #undef t
+
+    this->m_irqUsesPreviousIFlag = delaysIrq;
+    this->m_previousIFlag = interruptDisableBefore;
 
     this->m_totalCycles += cycles;
     return cycles;

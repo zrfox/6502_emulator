@@ -92,6 +92,7 @@ int main() {
     // ---- CPU ----
     // Don't call reset(): it would load PC from the reset vector ($C004).
     CPU_6502 cpu;
+    cpu.m_decimalModeEnabled = false;   // nestest.log comes from an NES (2A03): no BCD arithmetic
     cpu.assignMemory(memory.data(), memory.size());
     cpu.m_programCounter = 0xC000;
     cpu.m_stackPtr = 0xFD;

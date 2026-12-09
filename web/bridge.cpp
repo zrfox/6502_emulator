@@ -41,19 +41,21 @@ EMSCRIPTEN_KEEPALIVE int cpu_step() {
     return cpu.executeInstruction();
 }
 
-// Run instructions until at least `budget` cycles have passed or the next
-// opcode is BRK ($00), which the demo treats as "program finished".
+// The demo treats BRK ($00) as "program finished". A JAM opcode freezes the
+// CPU until reset, so it counts as halted too.
+EMSCRIPTEN_KEEPALIVE int cpu_halted() {
+    return cpu.isJammed() || cpu.m_memoryMap[cpu.m_programCounter] == 0x00;
+}
+
+// Run instructions until at least `budget` cycles have passed or the CPU halts.
 // Returns the cycles used; the caller checks cpu_halted().
 EMSCRIPTEN_KEEPALIVE int cpu_run(int budget) {
     int used = 0;
-    uint8_t* mem = cpu.m_memoryMap.get();
-    while (used < budget && mem[cpu.m_programCounter] != 0x00) {
+    while (used < budget && !cpu_halted()) {
         used += cpu_step();
     }
     return used;
 }
-
-EMSCRIPTEN_KEEPALIVE int cpu_halted() { return cpu.m_memoryMap[cpu.m_programCounter] == 0x00; }
 
 EMSCRIPTEN_KEEPALIVE void cpu_irq() { cpu.irq(); }
 EMSCRIPTEN_KEEPALIVE void cpu_nmi() { cpu.nmi(); }

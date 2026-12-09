@@ -8,12 +8,20 @@ class CPU_6502
 public:
     CPU_6502();
 
-    void assignMemory(uint8_t* rom, size_t size);
-    void reset();
-    void nmi();
-    void irq();
+    // copies an image into the 64 KB address space. Returns false (and copies only the first 64 KB)
+    // if the image is larger than the address space.
+    bool assignMemory(const uint8_t* rom, size_t size);
+
+    // reset() / nmi() / irq() return the cycles they took (0 if the interrupt was not taken) and also
+    // add them to m_totalCycles, the same as executeInstruction().
+    int  reset();
+    int  nmi();
+    int  irq();
     // executes one instruction and returns the number of cycles it took
     int  executeInstruction();
+
+    // true after a JAM/KIL opcode ($02, $12, ...): the CPU is frozen until reset().
+    bool isJammed() const { return m_jammed; }
 
     // prints the opcodes a base64 pattern selects (debug helper for building new strings)
     static void dumpPattern(const char* pattern);
@@ -33,14 +41,28 @@ public:
     uint8_t m_overflow = 0;
     uint8_t m_negative = 0;
 
+    // true  = NMOS 6502: ADC/SBC (and RRA/ISC/ARR) do BCD arithmetic when the D flag is set.
+    // false = NES 2A03: the D flag still exists (SED/CLD/PHP/PLP work) but arithmetic stays binary.
+    bool m_decimalModeEnabled = true;
+
     uint64_t m_totalCycles = 0;
     std::unique_ptr<uint8_t[]> m_memoryMap;
 
 private:
+    bool m_jammed = false;
+
+    // CLI, SEI and PLP change I one instruction "late" as far as IRQs are concerned: the IRQ line is
+    // polled before the flag changes. When the last instruction was one of those, irq() checks the
+    // value I had before it instead of the current one.
+    bool    m_irqUsesPreviousIFlag = false;
+    uint8_t m_previousIFlag = 1;
+
     // general helpers
     static uint16_t create16Bit(uint8_t lowByte, uint8_t highByte);
     static bool     crossesPage(uint16_t a, uint16_t b);
     static uint8_t  decodeBase64(char charB64);
+    uint8_t  fetch8();
+    uint16_t fetch16();
     uint8_t  getStatus() const;
     void     setStatus(uint8_t status);
     void     pushStack(uint8_t value);
@@ -62,6 +84,7 @@ private:
     uint16_t getIndirectIndexedAddress(uint8_t zeroPageLowByte, uint8_t offset, bool& pageCrossed);
 
     // instructions
+    void addBinary(uint8_t valueFromMemory);
     void addWithCarry(uint8_t valueFromMemory);
     void subtractWithCarry(uint8_t valueFromMemory);
     void logicalAnd(uint8_t valueFromMemory);
@@ -78,4 +101,8 @@ private:
     void returnFromSubroutine();
     void returnFromInterrupt();
     void brkForceInterrupt();
+
+    // undocumented instructions that need more than a couple of lines
+    void andRotateRight(uint8_t immediate);
+    void storeAndHighBytePlusOne(uint16_t address, uint8_t index, uint8_t value, bool pageCrossed);
 };
