@@ -3,9 +3,10 @@
 A MOS 6502 CPU emulator in C++17, growing into a Nintendo Entertainment System emulator.
 
 **Status:** the CPU is complete and passes the full `nestest` log, including the undocumented
-opcodes and cycle counts. The NES side has a memory bus, a cartridge loader for mappers 0 and 4, a PPU that
+opcodes and cycle counts. The NES side has a memory bus, a cartridge loader for 17 mappers, a PPU that
 renders background and sprites, an APU with all five sound channels, standard controllers, and a
-window that plays ROMs in real time with sound and keyboard control.
+window that plays ROMs in real time with sound, keyboard, gamepads, a light gun, battery saves and save
+states.
 
 ![nestest's on-screen test menu after pressing Start: every test reports OK](docs/nestest.png)
 
@@ -86,12 +87,26 @@ window that plays ROMs in real time with sound and keyboard control.
 
 - **Formats:** reads iNES and NES 2.0 images, including trainers, CHR RAM when the image has no CHR
   ROM, the mirroring flags, and headers with junk in bytes 12-15 written by old dumping tools.
-- **Mappers:** one subclass per mapper, created by `Cartridge::fromINes()` / `fromFile()`. An
-  unsupported mapper or a malformed file gives a clear error message.
-  - **0, NROM:** no bank switching (Super Mario Bros.).
-  - **4, MMC3:** PRG and CHR banks, mirroring, PRG RAM protection, and the scanline IRQ (made for
-    Super Mario Bros. 3). The IRQ counts rises of PPU address line A12, which the PPU reports through
-    `ppuBusAddress()`. Battery saves aren't written to disk yet.
+- **Mappers:** one subclass of `Cartridge` per board, all in `Mappers.cpp`. An unsupported mapper or a
+  malformed file gives a clear error message.
+
+  | Mapper | Board | Example |
+  |--------|-------|---------|
+  | 0 | NROM | Super Mario Bros. |
+  | 1 | MMC1 | The Legend of Zelda |
+  | 2 | UxROM | Mega Man |
+  | 3 | CNROM | Gradius |
+  | 4 | MMC3 | Super Mario Bros. 3 |
+  | 5 | MMC5, without its extra sound and vertical split | Castlevania III |
+  | 7 | AxROM | Battletoads |
+  | 9, 10 | MMC2, MMC4 | Punch-Out!!, Fire Emblem |
+  | 11, 34, 66, 71 | Color Dreams, BNROM / NINA-001, GxROM, Camerica | Crystal Mines, Deadly Towers, Gumshoe, Micro Machines |
+  | 69 | Sunsoft FME-7, without the 5B's extra sound | Batman: Return of the Joker |
+  | 118, 119, 206 | MMC3 relatives | NES Play Action Football, Pin-Bot, Gauntlet |
+
+  The examples say which board a game uses, not that the game was tested. The Legend of Zelda (with its
+  battery save), Castlevania III and Duck Hunt (with the light gun) have been tried and work. Most other
+  boards have only been checked with unit tests so far.
 
 ### PPU: `Ppu`
 
@@ -139,6 +154,15 @@ an access are made up at the end of the instruction. `LDA`/`STA` with an absolut
 land on exactly the right cycle. The CPU leaves out the real chip's dummy reads, so indexed stores and
 the like land 1-2 cycles early (see the plans below).
 
+`saveState()` and `loadState()` copy the whole console, except the ROMs, to and from a block of bytes.
+Each class lists its members once in `serialize()` (`State.h`). States are checked for damage, for
+belonging to the same game, and for the emulator version (`StateHeader` in `Nes.cpp`).
+
+### Light gun
+
+`NesBus::zapper()` replaces controller 2. `Ppu::lightAt()` reports light when a bright pixel near the
+aim point was drawn within the last 20 scanlines.
+
 ### Window: `app/nes_window.cpp`
 
 A plain Win32 program that uses only what comes with Windows. It runs one frame every 1/60.0988 s, paced by a
@@ -153,7 +177,7 @@ quite matches the video timer, so the sample rate is nudged by up to 0.5% to kee
 
 Build the `nes_window` project in `6502_emulator.sln` (right-click it and choose *Set as Startup
 Project* to run it with F5). Then drop a `.nes` file on the window, press Ctrl+O, or run
-`nes_window <rom.nes>`. Games using mappers 0 and 4 can be loaded.
+`nes_window <rom.nes>`. See the mapper table above for what can be loaded.
 
 | Button | Player 1    | Player 2 |   | Key    | Action                                  |
 |--------|-------------|----------|---|--------|-----------------------------------------|
@@ -162,6 +186,15 @@ Project* to run it with F5). Then drop a `.nes` file on the window, press Ctrl+O
 | Start  | Enter       | T        |   | P      | Pause / resume                          |
 | Select | Right Shift | R        |   | N      | Pause, then advance one frame per press |
 |        |             |          |   | M      | Mute                                    |
+|        |             |          |   | Tab    | Fast forward (4x) while held            |
+|        |             |          |   | F5 / F8 | Save / load state                      |
+|        |             |          |   | L      | Light gun as controller 2: aim and shoot with the mouse |
+|        |             |          |   | F11    | Full screen (Esc leaves it)             |
+
+Xbox-compatible gamepads work as well: the first is player 1, the second player 2. A is A, X is B.
+
+Games with a battery save to `<rom name>.sav` next to the ROM, every few seconds and on exit. The save
+state goes to `<rom name>.state`; there is one per game.
 
 Emulation stops while the window is being dragged or a menu is open, and carries on afterwards.
 
@@ -176,11 +209,12 @@ root:
 
 ```
 cl /nologo /EHsc /std:c++17 /W4 tests\cpu_tests.cpp CPU_6502.cpp /Fe:cpu_tests.exe
-cl /nologo /EHsc /std:c++17 /W4 tests\bus_tests.cpp CPU_6502.cpp NesBus.cpp Ppu.cpp Apu.cpp Cartridge.cpp /Fe:bus_tests.exe
-cl /nologo /EHsc /std:c++17 /W4 tests\ppu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:ppu_tests.exe
-cl /nologo /EHsc /std:c++17 /W4 tests\apu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:apu_tests.exe
-cl /nologo /EHsc /std:c++17 /W4 tests\mapper_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:mapper_tests.exe
-cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:render_frame.exe
+cl /nologo /EHsc /std:c++17 /W4 tests\bus_tests.cpp CPU_6502.cpp NesBus.cpp Ppu.cpp Apu.cpp Cartridge.cpp Mappers.cpp /Fe:bus_tests.exe
+cl /nologo /EHsc /std:c++17 /W4 tests\ppu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp CPU_6502.cpp /Fe:ppu_tests.exe
+cl /nologo /EHsc /std:c++17 /W4 tests\apu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp CPU_6502.cpp /Fe:apu_tests.exe
+cl /nologo /EHsc /std:c++17 /W4 tests\mapper_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp CPU_6502.cpp /Fe:mapper_tests.exe
+cl /nologo /EHsc /std:c++17 /W4 tests\board_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp CPU_6502.cpp /Fe:board_tests.exe
+cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp CPU_6502.cpp /Fe:render_frame.exe
 ```
 
 Adding `/fsanitize=address` to the test builds turns any out-of-bounds memory access into a hard
@@ -203,6 +237,7 @@ failure.
 | `tests/ppu_tests.cpp`        | PPU registers, vblank/NMI timing, frame length, scrolling, sprites, sprite-0 hit, overflow, NMI reaching the CPU |
 | `tests/apu_tests.cpp`        | Every channel's units, frame counter and IRQ timing, DMC fetches and stalls, pitch, level and aliasing of the samples |
 | `tests/mapper_tests.cpp`     | MMC3 banking, RAM protection, the exact dot of the scanline IRQ, a split-screen program, the cycle CPU accesses land on |
+| `tests/board_tests.cpp`      | Banking and IRQs of the other boards, save states with every mapper, the light gun |
 
 ## Plans
 
@@ -212,8 +247,8 @@ In rough order:
    `sprdma_and_dmc_dma`, `apu_test`, `mmc3_test_2` and `instr_test-v5`, run automatically like nestest.
 2. **Cycle-exact CPU accesses:** add the CPU's dummy reads, which some test ROMs check against
    `$2007`. Then every access lands on its real cycle.
-3. **More mappers:** MMC1 (1), UxROM (2) and CNROM (3) would, with MMC3, cover most of the library.
-   Battery-backed PRG RAM should be saved to disk.
+3. **Less common cartridges and consoles:** the Japanese VRC and Namco boards, extra sound chips, PAL
+   timing, and the Famicom Disk System.
 4. **Remaining APU details:** frame counter and register races on the exact cycle, and DMC fetches corrupting controller reads, which some games work around.
 5. **Remaining PPU details:** the sprite-overflow hardware bug, the warm-up period after power-on,
    colour emphasis, and `$2007` access during rendering.
@@ -225,7 +260,9 @@ In rough order:
 | `CPU_6502.h/.cpp` | 6502 CPU core |
 | `Bus.h` | `Bus` interface and `FlatBus` |
 | `NesBus.h/.cpp` | NES CPU memory map, OAM DMA |
-| `Cartridge.h/.cpp` | iNES loader, mappers |
+| `Cartridge.h/.cpp` | iNES loader, what all cartridges share |
+| `Mappers.h/.cpp` | The cartridge boards |
+| `State.h` | Save state reader / writer |
 | `Ppu.h/.cpp` | Picture processing unit |
 | `Apu.h/.cpp` | Audio processing unit |
 | `AudioSynth.h` | Band-limited sample generation and output filters |

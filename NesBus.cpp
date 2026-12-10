@@ -13,6 +13,12 @@ uint8_t NesBus::read(uint16_t address)
         if (m_ppu)
             value = m_ppu->cpuRead(address & 0x07);
     }
+    else if (address == 0x4017 && m_zapper.connected)
+    {
+        // bit 3: 0 = sees light, bit 4: 1 = trigger pulled
+        const bool light = m_ppu && m_ppu->lightAt(m_zapper.x, m_zapper.y);
+        value = static_cast<uint8_t>((m_openBus & 0xE0) | (light ? 0 : 0x08) | (m_zapper.trigger ? 0x10 : 0));
+    }
     else if (address == 0x4016 || address == 0x4017)
     {
         // controller bit in bit 0; bits 5-7 are open bus (usually $40, the high byte of the address),

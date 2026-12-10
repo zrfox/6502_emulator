@@ -3,7 +3,7 @@
 // memory accesses reach the hardware, which split screens depend on.
 //
 // Standalone, like the other tests. From a "Developer Command Prompt" in the repository root:
-//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\mapper_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:mapper_tests.exe
+//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\mapper_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp CPU_6502.cpp /Fe:mapper_tests.exe
 //   mapper_tests.exe
 
 #include <cstdint>

@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "Bus.h"
+#include "State.h"
 
 class CPU_6502
 {
@@ -21,6 +22,13 @@ public:
 
     // true after a JAM/KIL opcode ($02, $12, ...): the CPU is frozen until reset().
     bool isJammed() const { return m_jammed; }
+
+    void serialize(StateStream& state)
+    {
+        state(m_programCounter, m_stackPtr, m_accumulator, m_indexRegX, m_indexRegY);
+        state(m_carry, m_zero, m_interruptDisable, m_decimal, m_overflow, m_negative);
+        state(m_decimalModeEnabled, m_totalCycles, m_jammed, m_irqUsesPreviousIFlag, m_previousIFlag);
+    }
 
     // prints the opcodes a base64 pattern selects (debug helper for building new strings)
     static void dumpPattern(const char* pattern);

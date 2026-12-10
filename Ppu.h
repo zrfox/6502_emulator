@@ -2,6 +2,7 @@
 #include <cstdint>
 
 #include "Cartridge.h"
+#include "State.h"
 
 // The NES picture processing unit (Ricoh 2C02, NTSC).
 //
@@ -48,6 +49,11 @@ public:
     int      dot() const { return m_dot; }
     uint64_t frameCount() const { return m_frameCount; }
 
+    // Light gun: is there a bright spot around this pixel that the beam has only just drawn?
+    bool lightAt(int x, int y) const;
+
+    void serialize(StateStream& state);
+
     // debugging / tests: PPU address space and OAM without register side effects
     uint8_t peek(uint16_t address) { return ppuRead(address); }
     uint8_t oam(uint8_t index) const { return m_oam[index]; }
@@ -59,21 +65,24 @@ private:
     // PPU address space: $0000-$1FFF cartridge CHR, $2000-$3EFF nametables, $3F00-$3FFF palette
     uint8_t  ppuRead(uint16_t address);
     void     ppuWrite(uint16_t address, uint8_t value);
-    uint16_t nametableIndex(uint16_t address) const;
     static uint8_t paletteIndex(uint16_t address);
 
     // Rendering fetches. The cartridge sees the address go by, which is how MMC3 counts scanlines.
-    uint8_t fetch(uint16_t address) { setBusAddress(address); return ppuRead(address); }
-    void    setBusAddress(uint16_t address)
+    uint8_t fetch(uint16_t address, PpuFetch kind = PpuFetch::Background)
+    {
+        setBusAddress(address, kind);
+        return ppuRead(address);
+    }
+    void    setBusAddress(uint16_t address, PpuFetch kind)
     {
         if (m_cartridge)
-            m_cartridge->ppuBusAddress(address & 0x3FFF, m_clockCount);
+            m_cartridge->ppuBusAddress(address & 0x3FFF, m_clockCount, kind);
     }
     // outside rendering the address on the bus is simply v
     void    idleBus()
     {
         if (!renderingEnabled() || (m_scanline >= 240 && m_scanline != 261))
-            setBusAddress(m_v);
+            setBusAddress(m_v, PpuFetch::None);
     }
 
     bool renderingEnabled() const { return (m_mask & 0x18) != 0; }

@@ -8,7 +8,7 @@
 // A name ending in .wav also saves the sound of the whole run (48 kHz, 16-bit, mono).
 //
 // Build from a "Developer Command Prompt" in the repository root:
-//   cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:render_frame.exe
+//   cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp CPU_6502.cpp /Fe:render_frame.exe
 
 #include <cstdint>
 #include <cstdio>

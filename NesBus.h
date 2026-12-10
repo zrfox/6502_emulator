@@ -7,6 +7,7 @@
 #include "Cartridge.h"
 #include "Controller.h"
 #include "Ppu.h"
+#include "State.h"
 
 // The NES CPU address space:
 //   $0000-$07FF  2 KB internal RAM, mirrored up to $1FFF
@@ -35,6 +36,13 @@ public:
     // controller ports 0 and 1 ($4016 / $4017)
     Controller& controller(int port) { return m_controllers[port & 1]; }
 
+    // A light gun (Zapper) in port 1 instead of the controller. (x, y) is the pixel it points at; anything
+    // outside the picture sees no light.
+    struct Zapper { bool connected = false, trigger = false; int x = -1, y = -1; };
+    Zapper& zapper() { return m_zapper; }
+
+    void serialize(StateStream& state) { state(m_ram, m_controllers, m_openBus, m_dmaPending); }
+
     uint8_t read(uint16_t address) override;
     void    write(uint16_t address, uint8_t value) override;
     int     takeStallCycles(uint64_t cpuCycleCount) override;
@@ -50,6 +58,7 @@ private:
     Ppu*    m_ppu = nullptr;
     Apu*    m_apu = nullptr;
     Controller m_controllers[2];
+    Zapper  m_zapper;
     uint8_t m_openBus = 0;
     bool    m_dmaPending = false;
 };

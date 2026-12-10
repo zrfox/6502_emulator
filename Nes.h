@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "Apu.h"
 #include "CPU_6502.h"
@@ -32,6 +34,11 @@ public:
     // buttons held on controller `port` (0 or 1): OR of Controller::Button values
     void setButtons(int port, uint8_t buttons) { m_bus.controller(port).setButtons(buttons); }
 
+    // Save states. loadState() changes nothing and explains why in `error` if the data is damaged, from
+    // another game, or from another version of the emulator.
+    std::vector<uint8_t> saveState();
+    bool loadState(const std::vector<uint8_t>& data, std::string& error);
+
     CPU_6502& cpu() { return m_cpu; }
     Ppu&      ppu() { return m_ppu; }
     Apu&      apu() { return m_apu; }
@@ -50,7 +57,9 @@ private:
         Nes& m_nes;
     };
 
-    // one CPU cycle for the PPU and APU
+    void serialize(StateStream& state);
+
+    // one CPU cycle for the PPU, the APU and the cartridge
     void clock();
     void accessCycle() { clock(); m_cyclesDone++; }
 

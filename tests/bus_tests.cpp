@@ -1,7 +1,7 @@
 // Tests for the bus layer: which accesses the CPU makes, the NES memory map, and the iNES loader.
 //
 // Standalone, like cpu_tests.cpp. From a "Developer Command Prompt" in the repository root:
-//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\bus_tests.cpp CPU_6502.cpp NesBus.cpp Apu.cpp Cartridge.cpp /Fe:bus_tests.exe
+//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\bus_tests.cpp CPU_6502.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp /Fe:bus_tests.exe
 //   bus_tests.exe
 
 #include <cstdint>
@@ -163,7 +163,7 @@ static void testCartridgeLoader()
     auto truncated = makeINes(2, 1);
     truncated.resize(truncated.size() - 1);
     CHECK(load(truncated, error) == nullptr && error.find("truncated") != std::string::npos);
-    CHECK(load(makeINes(1, 1, 0x10), error) == nullptr && error.find("mapper 1") != std::string::npos);
+    CHECK(load(makeINes(1, 1, 0xF0), error) == nullptr && error.find("mapper 15") != std::string::npos);
 
     // junk in bytes 12-15 ("DiskDude!"): the mapper high nibble in byte 7 is ignored
     auto junk = makeINes(1, 1, 0x00, 0x40);

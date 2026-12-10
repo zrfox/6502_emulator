@@ -2,7 +2,7 @@
 // through the Nes console class, and the pitch and cleanness of the generated samples.
 //
 // Standalone, like the other tests. From a "Developer Command Prompt" in the repository root:
-//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\apu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:apu_tests.exe
+//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\apu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp Mappers.cpp CPU_6502.cpp /Fe:apu_tests.exe
 //   apu_tests.exe
 
 #include <algorithm>

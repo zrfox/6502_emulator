@@ -4,6 +4,7 @@
 
 #include "AudioSynth.h"
 #include "Cartridge.h"
+#include "State.h"
 
 // The NES audio processing unit (the sound half of the Ricoh 2A03, NTSC).
 //
@@ -48,6 +49,12 @@ public:
     void   setRateAdjustment(double factor) { m_synth.setAdjustment(factor); }
     size_t samplesAvailable() const { return m_synth.available(); }
     size_t readSamples(float* out, size_t count) { return m_synth.read(out, count); }
+
+    void serialize(StateStream& state)
+    {
+        state(m_pulse, m_triangle, m_noise, m_dmc, m_oddCycle);
+        state(m_frameCycle, m_frameResetDelay, m_fiveStep, m_irqInhibit, m_frameIrq, m_stallCycles);
+    }
 
     // debugging / tests: what a channel is feeding its DAC right now (0-15, DMC 0-127)
     uint8_t channelOutput(Channel channel) const;

@@ -1,5 +1,7 @@
 #include "Ppu.h"
 
+#include <algorithm>
+
 namespace
 {
     // The commonly used 2C02 palette (RGB approximations of the NTSC PPU output).
@@ -49,25 +51,6 @@ void Ppu::reset()
 // ---------------------------------------------------------------------------
 // PPU address space
 // ---------------------------------------------------------------------------
-// $2000-$3EFF: four 1 KB nametables ($3000-$3EFF mirrors $2000-$2EFF), folded onto the console's
-// 2 KB according to the cartridge's mirroring.
-uint16_t Ppu::nametableIndex(uint16_t address) const
-{
-    uint16_t offset = address & 0x03FF;
-    int table = (address >> 10) & 3;
-    Mirroring mirroring = m_cartridge ? m_cartridge->mirroring() : Mirroring::Horizontal;
-    int bank = 0;
-    switch (mirroring)
-    {
-    case Mirroring::Horizontal:       bank = table >> 1; break;
-    case Mirroring::Vertical:         bank = table & 1;  break;
-    case Mirroring::SingleScreenLow:  bank = 0;          break;
-    case Mirroring::SingleScreenHigh: bank = 1;          break;
-    case Mirroring::FourScreen:       bank = table;      break;
-    }
-    return static_cast<uint16_t>(bank * 0x400 + offset);
-}
-
 // $3F00-$3FFF: 32 bytes mirrored. $3F10/$3F14/$3F18/$3F1C are the same bytes as $3F00/$3F04/$3F08/$3F0C.
 uint8_t Ppu::paletteIndex(uint16_t address)
 {
@@ -83,7 +66,8 @@ uint8_t Ppu::ppuRead(uint16_t address)
     if (address < 0x2000)
         return m_cartridge ? m_cartridge->ppuRead(address) : 0;
     if (address < 0x3F00)
-        return m_nametables[nametableIndex(address)];
+        return m_cartridge ? m_cartridge->nametableRead(address & 0x2FFF, m_nametables)   // $3000 mirrors $2000
+            : m_nametables[Cartridge::mirroredIndex(Mirroring::Horizontal, address)];
     return m_palette[paletteIndex(address)];
 }
 
@@ -97,7 +81,10 @@ void Ppu::ppuWrite(uint16_t address, uint8_t value)
     }
     else if (address < 0x3F00)
     {
-        m_nametables[nametableIndex(address)] = value;
+        if (m_cartridge)
+            m_cartridge->nametableWrite(address & 0x2FFF, value, m_nametables);
+        else
+            m_nametables[Cartridge::mirroredIndex(Mirroring::Horizontal, address)] = value;
     }
     else
     {
@@ -158,6 +145,8 @@ void Ppu::cpuWrite(uint8_t reg, uint8_t value)
     case 0:   // PPUCTRL: NMI enable, sprite size, pattern tables, increment, base nametable (into t)
         m_ctrl = value;
         m_t = (m_t & ~0x0C00) | ((value & 0x03) << 10);
+        if (m_cartridge)
+            m_cartridge->ppuControlWrite(value);
         updateNmi();   // enabling NMI during vblank fires one straight away
         break;
 
@@ -376,7 +365,7 @@ void Ppu::spriteFetch()
     const int slot = (m_dot - 257) / 8;
     const int step = (m_dot - 257) % 8;
     if (step == 0 || step == 2)
-        fetch(0x2000 | (m_v & 0x0FFF));
+        fetch(0x2000 | (m_v & 0x0FFF), PpuFetch::Sprite);
     if (step != 4 && step != 6)
         return;
 
@@ -389,7 +378,7 @@ void Ppu::spriteFetch()
     else
         address = ((m_ctrl & 0x08) ? 0x1000 : 0) + tile * 16 + (row & 7);
 
-    uint8_t pattern = fetch(static_cast<uint16_t>(address + (step == 6 ? 8 : 0)));
+    uint8_t pattern = fetch(static_cast<uint16_t>(address + (step == 6 ? 8 : 0)), PpuFetch::Sprite);
     if (!used)
         return;
     if (m_spriteAttribute[slot] & 0x40)       // horizontal flip
@@ -454,6 +443,42 @@ void Ppu::renderPixel()
     if (m_mask & 0x01)   // greyscale
         colour &= 0x30;
     m_frame[m_scanline * kWidth + x] = colour;
+}
+
+// The gun's sensor sees a small circle and reacts to light for about 20 scanlines after the beam has
+// passed. It is dark in between, so games can tell which target it points at.
+bool Ppu::lightAt(int x, int y) const
+{
+    if (x < 0 || x >= kWidth || y < 0 || y >= kHeight)
+        return false;
+    constexpr int radius = 4, afterglow = 20;
+    for (int py = std::max(0, y - radius); py <= std::min(kHeight - 1, y + radius); py++)
+    {
+        for (int px = std::max(0, x - radius); px <= std::min(kWidth - 1, x + radius); px++)
+        {
+            const bool drawn = py < m_scanline || (py == m_scanline && px < m_dot);
+            if (!drawn || m_scanline - py > afterglow)
+                continue;
+            const uint32_t c = kMasterPalette[m_frame[py * kWidth + px] & 0x3F];
+            const uint32_t brightness = ((c >> 16) & 0xFF) * 3 + ((c >> 8) & 0xFF) * 6 + (c & 0xFF);
+            if (brightness > 1700)   // of 2550
+                return true;
+        }
+    }
+    return false;
+}
+
+void Ppu::serialize(StateStream& state)
+{
+    state(m_nametables, m_palette, m_oam);
+    state(m_ctrl, m_mask, m_status, m_oamAddress, m_readBuffer, m_ioLatch, m_v, m_t, m_fineX, m_writeToggle);
+    state(m_nmiLine, m_nmiPending, m_frameComplete);
+    state(m_scanline, m_dot, m_frameCount, m_clockCount, m_oddFrame);
+    state(m_nextTileId, m_nextAttribute, m_nextPatternLow, m_nextPatternHigh);
+    state(m_patternShiftLow, m_patternShiftHigh, m_attributeShiftLow, m_attributeShiftHigh);
+    state(m_spriteCount, m_sprite0OnLine, m_spritePatternLow, m_spritePatternHigh);
+    state(m_spriteAttribute, m_spriteX, m_spriteTile, m_spriteRow);
+    state(m_frame);
 }
 
 // ---------------------------------------------------------------------------
