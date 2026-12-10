@@ -19,9 +19,14 @@ uint8_t NesBus::read(uint16_t address)
         // bits 1-4 are expansion-port lines that read 0 on a stock console
         value = static_cast<uint8_t>((m_openBus & 0xE0) | m_controllers[address - 0x4016].read());
     }
+    else if (address == 0x4015)
+    {
+        // inside the CPU chip, so the value never appears on the external data bus
+        return m_apu ? m_apu->readStatus(m_openBus) : m_openBus;
+    }
     else if (address < 0x4020)
     {
-        // APU goes here
+        // write-only APU registers and CPU test mode: open bus
     }
     else if (m_cartridge)
     {
@@ -57,7 +62,8 @@ void NesBus::write(uint16_t address, uint8_t value)
     }
     else if (address < 0x4020)
     {
-        // APU goes here
+        if (m_apu && address < 0x4018)
+            m_apu->cpuWrite(address, value);
     }
     else if (m_cartridge)
     {

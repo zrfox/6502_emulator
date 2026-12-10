@@ -1,13 +1,14 @@
 // Runs a ROM for a number of frames and saves the last frame as a PNG.
 //
-//   render_frame <rom.nes> [frames = 60] [out.png = frame.png] [button@frame ...]
+//   render_frame <rom.nes> [frames = 60] [out.png = frame.png] [button@frame ...] [sound.wav]
 //
 // Each button@frame holds that controller-1 button for 4 frames starting at that frame, e.g.
 //   render_frame nestest.nes 120 out.png start@30
 // Buttons: a b select start up down left right.
+// A name ending in .wav also saves the sound of the whole run (48 kHz, 16-bit, mono).
 //
 // Build from a "Developer Command Prompt" in the repository root:
-//   cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBus.cpp Cartridge.cpp CPU_6502.cpp /Fe:render_frame.exe
+//   cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:render_frame.exe
 
 #include <cstdint>
 #include <cstdio>
@@ -104,13 +105,36 @@ namespace
         file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
         return static_cast<bool>(file);
     }
+
+    bool writeWav(const std::string& path, const std::vector<float>& samples, uint32_t sampleRate)
+    {
+        std::vector<uint8_t> wav;
+        const auto text = [&](const char* s) { wav.insert(wav.end(), s, s + 4); };
+        const auto number = [&](uint32_t value, int bytes) {   // little endian
+            for (int i = 0; i < bytes; i++)
+                wav.push_back(static_cast<uint8_t>(value >> (8 * i)));
+        };
+        const uint32_t dataSize = static_cast<uint32_t>(samples.size() * 2);
+        text("RIFF"); number(36 + dataSize, 4); text("WAVE");
+        text("fmt "); number(16, 4); number(1, 2); number(1, 2);   // PCM, mono
+        number(sampleRate, 4); number(sampleRate * 2, 4); number(2, 2); number(16, 2);
+        text("data"); number(dataSize, 4);
+        for (float sample : samples)
+        {
+            const float clamped = sample < -1 ? -1.0f : sample > 1 ? 1.0f : sample;
+            number(static_cast<uint32_t>(static_cast<int>(clamped * 32767)), 2);
+        }
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+        return static_cast<bool>(file);
+    }
 }
 
 int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::fprintf(stderr, "usage: %s <rom.nes> [frames = 60] [out.png = frame.png] [button@frame ...]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <rom.nes> [frames = 60] [out.png = frame.png] [button@frame ...] [sound.wav]\n", argv[0]);
         return 2;
     }
     const std::string romPath = argv[1];
@@ -119,6 +143,7 @@ int main(int argc, char** argv)
 
     struct Press { uint8_t button; int frame; };
     std::vector<Press> presses;
+    std::string wavPath;
     static const struct { const char* name; uint8_t button; } kButtons[] = {
         { "a", Controller::A }, { "b", Controller::B }, { "select", Controller::Select },
         { "start", Controller::Start }, { "up", Controller::Up }, { "down", Controller::Down },
@@ -127,6 +152,11 @@ int main(int argc, char** argv)
     for (int i = 4; i < argc; i++)
     {
         std::string arg = argv[i];
+        if (arg.size() > 4 && arg.compare(arg.size() - 4, 4, ".wav") == 0)
+        {
+            wavPath = arg;
+            continue;
+        }
         size_t at = arg.find('@');
         uint8_t button = 0;
         for (const auto& b : kButtons)
@@ -149,6 +179,10 @@ int main(int argc, char** argv)
     }
 
     Nes nes(std::move(cartridge));
+    constexpr int kSampleRate = 48000;
+    std::vector<float> sound, chunk(2048);
+    if (!wavPath.empty())
+        nes.apu().setSampleRate(kSampleRate);
     nes.reset();
     for (int i = 0; i < frames; i++)
     {
@@ -158,6 +192,13 @@ int main(int argc, char** argv)
                 held |= p.button;
         nes.setButtons(0, held);
         nes.runFrame();
+        const size_t count = nes.apu().readSamples(chunk.data(), chunk.size());
+        sound.insert(sound.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count));
+    }
+    if (!wavPath.empty() && !writeWav(wavPath, sound, kSampleRate))
+    {
+        std::fprintf(stderr, "could not write %s\n", wavPath.c_str());
+        return 1;
     }
 
     const uint8_t* frame = nes.ppu().frame();

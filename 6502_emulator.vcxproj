@@ -123,6 +123,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="Apu.cpp" />
     <ClCompile Include="Cartridge.cpp" />
     <ClCompile Include="CPU_6502.cpp" />
     <ClCompile Include="main.cpp" />
@@ -131,6 +132,8 @@
     <ClCompile Include="Ppu.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Apu.h" />
+    <ClInclude Include="AudioSynth.h" />
     <ClInclude Include="Bus.h" />
     <ClInclude Include="Cartridge.h" />
     <ClInclude Include="Controller.h" />

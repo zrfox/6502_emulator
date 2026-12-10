@@ -1,7 +1,7 @@
 // Tests for the bus layer: which accesses the CPU makes, the NES memory map, and the iNES loader.
 //
 // Standalone, like cpu_tests.cpp. From a "Developer Command Prompt" in the repository root:
-//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\bus_tests.cpp CPU_6502.cpp NesBus.cpp Cartridge.cpp /Fe:bus_tests.exe
+//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\bus_tests.cpp CPU_6502.cpp NesBus.cpp Apu.cpp Cartridge.cpp /Fe:bus_tests.exe
 //   bus_tests.exe
 
 #include <cstdint>
@@ -195,7 +195,7 @@ static void testNesBus()
     bus.write(0x1FFF, 0x24);
     CHECK(bus.ram()[0x07FF] == 0x24);
 
-    // nothing answers at $4000 yet: open bus returns the last value on the data bus
+    // $4000 is write only: open bus returns the last value on the data bus
     bus.read(0x0001);
     CHECK(bus.read(0x4000) == 0x42);
 

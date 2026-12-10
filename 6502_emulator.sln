@@ -5,6 +5,8 @@ VisualStudioVersion = 17.14.36109.1 d17.14
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "6502_emulator", "6502_emulator.vcxproj", "{28894869-A5A2-4241-87A8-4D9378340A4B}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "nes_window", "nes_window.vcxproj", "{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -21,6 +23,14 @@ Global
 		{28894869-A5A2-4241-87A8-4D9378340A4B}.Release|x64.Build.0 = Release|x64
 		{28894869-A5A2-4241-87A8-4D9378340A4B}.Release|x86.ActiveCfg = Release|Win32
 		{28894869-A5A2-4241-87A8-4D9378340A4B}.Release|x86.Build.0 = Release|Win32
+		{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}.Debug|x64.ActiveCfg = Debug|x64
+		{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}.Debug|x64.Build.0 = Debug|x64
+		{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}.Debug|x86.ActiveCfg = Debug|Win32
+		{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}.Debug|x86.Build.0 = Debug|Win32
+		{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}.Release|x64.ActiveCfg = Release|x64
+		{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}.Release|x64.Build.0 = Release|x64
+		{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}.Release|x86.ActiveCfg = Release|Win32
+		{7C1F5B0E-3D52-4E0B-9A64-2F8E6B1D90C7}.Release|x86.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

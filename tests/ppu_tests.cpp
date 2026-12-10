@@ -2,7 +2,7 @@
 // to the CPU through the Nes console class.
 //
 // Standalone, like the other tests. From a "Developer Command Prompt" in the repository root:
-//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\ppu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Cartridge.cpp CPU_6502.cpp /Fe:ppu_tests.exe
+//   cl /nologo /EHsc /std:c++17 /W4 /fsanitize=address tests\ppu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:ppu_tests.exe
 //   ppu_tests.exe
 
 #include <cstdint>
