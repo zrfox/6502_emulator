@@ -3,7 +3,7 @@
 A MOS 6502 CPU emulator in C++17, growing into a Nintendo Entertainment System emulator.
 
 **Status:** the CPU is complete and passes the full `nestest` log, including the undocumented
-opcodes and cycle counts. The NES side has a memory bus, a mapper-0 cartridge loader, a PPU that
+opcodes and cycle counts. The NES side has a memory bus, a cartridge loader for mappers 0 and 4, a PPU that
 renders background and sprites, an APU with all five sound channels, standard controllers, and a
 window that plays ROMs in real time with sound and keyboard control.
 
@@ -86,9 +86,12 @@ window that plays ROMs in real time with sound and keyboard control.
 
 - **Formats:** reads iNES and NES 2.0 images, including trainers, CHR RAM when the image has no CHR
   ROM, the mirroring flags, and headers with junk in bytes 12-15 written by old dumping tools.
-- **Mappers:** one subclass per mapper, created by `Cartridge::fromINes()` / `fromFile()`. Only
-  mapper 0 (NROM) exists so far. An unsupported mapper or a malformed file gives a clear error
-  message.
+- **Mappers:** one subclass per mapper, created by `Cartridge::fromINes()` / `fromFile()`. An
+  unsupported mapper or a malformed file gives a clear error message.
+  - **0, NROM:** no bank switching (Super Mario Bros.).
+  - **4, MMC3:** PRG and CHR banks, mirroring, PRG RAM protection, and the scanline IRQ (made for
+    Super Mario Bros. 3). The IRQ counts rises of PPU address line A12, which the PPU reports through
+    `ppuBusAddress()`. Battery saves aren't written to disk yet.
 
 ### PPU: `Ppu`
 
@@ -101,7 +104,8 @@ window that plays ROMs in real time with sound and keyboard control.
 - **Background:** the real 8-dot fetch pattern feeding 16-bit shift registers, with fine X/Y
   scrolling and attributes.
 - **Sprites:** 8×8 and 8×16, flips, the behind-background flag, at most 8 per line with the
-  overflow flag, and sprite-0 hit.
+  overflow flag, and sprite-0 hit. Patterns are fetched in dots 257-320 as on hardware, including
+  the dummy fetches for unused slots, because MMC3 counts scanlines from them.
 - **Output:** `frame()` gives 256×240 colour indices into the 64-colour master palette, and
   `Ppu::masterPalette()` converts them to RGB. Greyscale and the left-column masks are applied.
 
@@ -125,15 +129,15 @@ window that plays ROMs in real time with sound and keyboard control.
 
 ### Console: `Nes`
 
-`Nes` owns the bus, the PPU, the APU and the CPU. `step()` runs one CPU instruction, then advances the
-PPU 3 dots and the APU 1 cycle for every CPU cycle that instruction took, and takes an NMI or IRQ if
-one is due.
+`Nes` owns the bus, the PPU, the APU and the CPU. `step()` runs one CPU instruction and takes an NMI
+or IRQ if one is due.
 `runFrame()` keeps stepping until the next vblank. `setButtons(port, buttons)` sets the buttons
 held on a controller.
 
-The PPU is caught up only after each whole instruction, so a PPU register access sees the PPU up to
-about 21 dots early. That's fine for most games. Cycle-exact vblank/NMI test ROMs will need the CPU
-and PPU interleaved more finely (see the plans below).
+Every memory access the CPU makes first advances the PPU 3 dots and the APU 1 cycle, and cycles without
+an access are made up at the end of the instruction. `LDA`/`STA` with an absolute address therefore
+land on exactly the right cycle. The CPU leaves out the real chip's dummy reads, so indexed stores and
+the like land 1-2 cycles early (see the plans below).
 
 ### Window: `app/nes_window.cpp`
 
@@ -149,7 +153,7 @@ quite matches the video timer, so the sample rate is nudged by up to 0.5% to kee
 
 Build the `nes_window` project in `6502_emulator.sln` (right-click it and choose *Set as Startup
 Project* to run it with F5). Then drop a `.nes` file on the window, press Ctrl+O, or run
-`nes_window <rom.nes>`. Only mapper-0 games work so far.
+`nes_window <rom.nes>`. Games using mappers 0 and 4 can be loaded.
 
 | Button | Player 1    | Player 2 |   | Key    | Action                                  |
 |--------|-------------|----------|---|--------|-----------------------------------------|
@@ -175,6 +179,7 @@ cl /nologo /EHsc /std:c++17 /W4 tests\cpu_tests.cpp CPU_6502.cpp /Fe:cpu_tests.e
 cl /nologo /EHsc /std:c++17 /W4 tests\bus_tests.cpp CPU_6502.cpp NesBus.cpp Ppu.cpp Apu.cpp Cartridge.cpp /Fe:bus_tests.exe
 cl /nologo /EHsc /std:c++17 /W4 tests\ppu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:ppu_tests.exe
 cl /nologo /EHsc /std:c++17 /W4 tests\apu_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:apu_tests.exe
+cl /nologo /EHsc /std:c++17 /W4 tests\mapper_tests.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:mapper_tests.exe
 cl /nologo /EHsc /O2 /std:c++17 /W4 tools\render_frame.cpp Nes.cpp Ppu.cpp NesBus.cpp Apu.cpp Cartridge.cpp CPU_6502.cpp /Fe:render_frame.exe
 ```
 
@@ -197,21 +202,19 @@ failure.
 | `tests/bus_tests.cpp`        | Exactly which bus accesses each kind of instruction makes, the iNES loader, NES memory map, controller protocol (including a CPU polling loop), OAM DMA stall |
 | `tests/ppu_tests.cpp`        | PPU registers, vblank/NMI timing, frame length, scrolling, sprites, sprite-0 hit, overflow, NMI reaching the CPU |
 | `tests/apu_tests.cpp`        | Every channel's units, frame counter and IRQ timing, DMC fetches and stalls, pitch, level and aliasing of the samples |
+| `tests/mapper_tests.cpp`     | MMC3 banking, RAM protection, the exact dot of the scanline IRQ, a split-screen program, the cycle CPU accesses land on |
 
 ## Plans
 
 In rough order:
 
 1. **Accuracy test ROMs:** blargg's `ppu_vbl_nmi`, `sprite_hit_tests`, `sprite_overflow_tests`,
-   `sprdma_and_dmc_dma`, `apu_test` and `instr_test-v5`, run automatically like nestest.
-2. **Finer CPU/PPU timing:** replace whole-instruction catch-up with per-access timing, so the PPU
-   is up to date when the CPU reads `$2002`/`$2007`. Add the CPU's dummy reads, which some test
-   ROMs check against `$2007`.
-3. **More mappers:** MMC1 (1), UxROM (2), CNROM (3) and MMC3 (4) together cover most of the
-   library. MMC3 needs the PPU to make its sprite pattern fetches at the real dots, because it
-   counts scanlines from them.
-4. **Remaining APU details:** register writes landing on the exact cycle (comes with finer timing),
-   and DMC fetches corrupting controller reads, which some games work around.
+   `sprdma_and_dmc_dma`, `apu_test`, `mmc3_test_2` and `instr_test-v5`, run automatically like nestest.
+2. **Cycle-exact CPU accesses:** add the CPU's dummy reads, which some test ROMs check against
+   `$2007`. Then every access lands on its real cycle.
+3. **More mappers:** MMC1 (1), UxROM (2) and CNROM (3) would, with MMC3, cover most of the library.
+   Battery-backed PRG RAM should be saved to disk.
+4. **Remaining APU details:** frame counter and register races on the exact cycle, and DMC fetches corrupting controller reads, which some games work around.
 5. **Remaining PPU details:** the sprite-overflow hardware bug, the warm-up period after power-on,
    colour emphasis, and `$2007` access during rendering.
 

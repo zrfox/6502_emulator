@@ -1,7 +1,7 @@
 #include "Nes.h"
 
 Nes::Nes(std::unique_ptr<Cartridge> cartridge)
-    : m_cpu(m_bus)
+    : m_clockedBus(*this), m_cpu(m_clockedBus)
 {
     m_bus.insertCartridge(std::move(cartridge));
     m_bus.connectPpu(&m_ppu);
@@ -18,19 +18,27 @@ void Nes::reset()
     catchUp(m_cpu.reset());
 }
 
+void Nes::clock()
+{
+    m_ppu.clock();
+    m_ppu.clock();
+    m_ppu.clock();
+    m_apu.clock();
+}
+
 int Nes::catchUp(int cpuCycles)
 {
-    int total = 0;
-    while (cpuCycles > 0)
-    {
-        for (int i = 0; i < cpuCycles * 3; i++)
-            m_ppu.clock();
-        for (int i = 0; i < cpuCycles; i++)
-            m_apu.clock();
-        total += cpuCycles;
+    int total = cpuCycles;
+    for (int i = m_cyclesDone; i < cpuCycles; i++)
+        clock();
+    m_cyclesDone = 0;
 
-        cpuCycles = m_apu.takeStallCycles();
-        m_cpu.m_totalCycles += cpuCycles;
+    while (int stolen = m_apu.takeStallCycles())
+    {
+        for (int i = 0; i < stolen; i++)
+            clock();
+        m_cpu.m_totalCycles += stolen;
+        total += stolen;
     }
     return total;
 }
@@ -40,10 +48,10 @@ int Nes::step()
     int cycles = catchUp(m_cpu.executeInstruction());
 
     // Interrupts are taken between instructions. NMI is edge triggered and wins over IRQ, which stays
-    // pending for as long as the APU holds the line.
+    // pending for as long as the APU or the cartridge holds the line.
     if (m_ppu.takeNmi())
         cycles += catchUp(m_cpu.nmi());
-    else if (m_apu.irq())
+    else if (m_apu.irq() || (m_bus.cartridge() && m_bus.cartridge()->irq()))
         cycles += catchUp(m_cpu.irq());
     return cycles;
 }

@@ -138,6 +138,7 @@ uint8_t Ppu::cpuRead(uint8_t reg)
             m_readBuffer = ppuRead(m_v);
         }
         m_v = (m_v + ((m_ctrl & 0x04) ? 32 : 1)) & 0x7FFF;
+        idleBus();
         break;
 
     default:
@@ -162,6 +163,7 @@ void Ppu::cpuWrite(uint8_t reg, uint8_t value)
 
     case 1:   // PPUMASK
         m_mask = value;
+        idleBus();
         break;
 
     case 3:   // OAMADDR
@@ -195,6 +197,7 @@ void Ppu::cpuWrite(uint8_t reg, uint8_t value)
         {
             m_t = (m_t & 0xFF00) | value;
             m_v = m_t;
+            idleBus();
         }
         m_writeToggle = !m_writeToggle;
         break;
@@ -202,6 +205,7 @@ void Ppu::cpuWrite(uint8_t reg, uint8_t value)
     case 7:   // PPUDATA
         ppuWrite(m_v, value);
         m_v = (m_v + ((m_ctrl & 0x04) ? 32 : 1)) & 0x7FFF;
+        idleBus();
         break;
 
     default:  // PPUSTATUS is read-only
@@ -282,11 +286,11 @@ void Ppu::backgroundFetch()
     switch ((m_dot - 1) % 8)
     {
     case 0:
-        m_nextTileId = ppuRead(0x2000 | (m_v & 0x0FFF));
+        m_nextTileId = fetch(0x2000 | (m_v & 0x0FFF));
         break;
     case 2:
     {
-        uint8_t attributeByte = ppuRead(0x23C0 | (m_v & 0x0C00) | ((m_v >> 4) & 0x38) | ((m_v >> 2) & 0x07));
+        uint8_t attributeByte = fetch(0x23C0 | (m_v & 0x0C00) | ((m_v >> 4) & 0x38) | ((m_v >> 2) & 0x07));
         int shift = ((m_v >> 4) & 0x04) | (m_v & 0x02);   // which 2x2-tile quadrant
         m_nextAttribute = (attributeByte >> shift) & 0x03;
         break;
@@ -297,9 +301,9 @@ void Ppu::backgroundFetch()
         uint16_t table = (m_ctrl & 0x10) ? 0x1000 : 0x0000;
         uint16_t address = static_cast<uint16_t>(table + m_nextTileId * 16 + ((m_v >> 12) & 0x07));
         if ((m_dot - 1) % 8 == 4)
-            m_nextPatternLow = ppuRead(address);
+            m_nextPatternLow = fetch(address);
         else
-            m_nextPatternHigh = ppuRead(address + 8);
+            m_nextPatternHigh = fetch(address + 8);
         break;
     }
     case 7:
@@ -329,7 +333,7 @@ void Ppu::shiftBackground()
 // ---------------------------------------------------------------------------
 // Sprites
 // ---------------------------------------------------------------------------
-// Runs at dot 257: finds the (up to 8) sprites on the NEXT scanline and fetches their pattern rows.
+// Runs at dot 257: finds the (up to 8) sprites on the NEXT scanline. spriteFetch() gets their patterns.
 // OAM Y is one less than the first scanline the sprite appears on, so "row within the sprite" for the
 // next line is (current scanline - Y).
 void Ppu::evaluateSprites()
@@ -349,33 +353,48 @@ void Ppu::evaluateSprites()
             break;
         }
 
-        uint8_t tile = m_oam[i * 4 + 1];
-        uint8_t attribute = m_oam[i * 4 + 2];
+        const uint8_t attribute = m_oam[i * 4 + 2];
         if (attribute & 0x80)                 // vertical flip
             row = height - 1 - row;
 
-        uint16_t address;
-        if (height == 16)                     // 8x16: bit 0 of the tile picks the pattern table
-            address = static_cast<uint16_t>(((tile & 1) ? 0x1000 : 0) + (tile & 0xFE) * 16 + (row >= 8 ? 16 : 0) + (row & 7));
-        else
-            address = static_cast<uint16_t>(((m_ctrl & 0x08) ? 0x1000 : 0) + tile * 16 + row);
-
-        uint8_t low = ppuRead(address);
-        uint8_t high = ppuRead(address + 8);
-        if (attribute & 0x40)                 // horizontal flip
-        {
-            low = reverseBits(low);
-            high = reverseBits(high);
-        }
-
-        m_spritePatternLow[m_spriteCount] = low;
-        m_spritePatternHigh[m_spriteCount] = high;
+        m_spriteTile[m_spriteCount] = m_oam[i * 4 + 1];
+        m_spriteRow[m_spriteCount] = static_cast<uint8_t>(row);
+        m_spritePatternLow[m_spriteCount] = m_spritePatternHigh[m_spriteCount] = 0;   // until fetched
         m_spriteAttribute[m_spriteCount] = attribute;
         m_spriteX[m_spriteCount] = m_oam[i * 4 + 3];
         if (i == 0)
             m_sprite0OnLine = true;
         m_spriteCount++;
     }
+}
+
+// Dots 257-320: 8 dots per sprite, with the same rhythm as a background tile (two nametable reads that
+// are thrown away, then the two pattern bytes). Unused slots fetch tile $FF, so the PPU's address bus
+// looks the same on every line, sprites or not.
+void Ppu::spriteFetch()
+{
+    const int slot = (m_dot - 257) / 8;
+    const int step = (m_dot - 257) % 8;
+    if (step == 0 || step == 2)
+        fetch(0x2000 | (m_v & 0x0FFF));
+    if (step != 4 && step != 6)
+        return;
+
+    const bool used = slot < m_spriteCount;
+    const int tile = used ? m_spriteTile[slot] : 0xFF;
+    const int row = used ? m_spriteRow[slot] : 0;
+    int address;
+    if (m_ctrl & 0x20)                        // 8x16: bit 0 of the tile picks the pattern table
+        address = ((tile & 1) ? 0x1000 : 0) + (tile & 0xFE) * 16 + (row >= 8 ? 16 : 0) + (row & 7);
+    else
+        address = ((m_ctrl & 0x08) ? 0x1000 : 0) + tile * 16 + (row & 7);
+
+    uint8_t pattern = fetch(static_cast<uint16_t>(address + (step == 6 ? 8 : 0)));
+    if (!used)
+        return;
+    if (m_spriteAttribute[slot] & 0x40)       // horizontal flip
+        pattern = reverseBits(pattern);
+    (step == 4 ? m_spritePatternLow : m_spritePatternHigh)[slot] = pattern;
 }
 
 // ---------------------------------------------------------------------------
@@ -484,7 +503,13 @@ void Ppu::clock()
                 m_sprite0OnLine = false;
             }
         }
+        if (m_dot >= 257 && m_dot <= 320)
+            spriteFetch();
+        if (m_dot == 337 || m_dot == 339)
+            fetch(0x2000 | (m_v & 0x0FFF));   // two more reads that are thrown away
     }
+    if (m_scanline == 240 && m_dot == 0)
+        idleBus();                            // rendering is over for this frame
 
     if (visibleLine && m_dot >= 1 && m_dot <= 256)
         renderPixel();
@@ -495,6 +520,8 @@ void Ppu::clock()
         m_frameComplete = true;
         updateNmi();
     }
+
+    m_clockCount++;
 
     // advance. Odd frames with rendering on are one dot shorter: pre-render dot 340 is skipped.
     if (preRenderLine && m_dot == 339 && m_oddFrame && rendering)

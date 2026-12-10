@@ -35,6 +35,13 @@ public:
     virtual uint8_t ppuRead(uint16_t address) = 0;
     virtual void    ppuWrite(uint16_t address, uint8_t value) = 0;
 
+    // The PPU put `address` ($0000-$3FFF) on its bus at time `dot` (PPU dots since power-on). Called for
+    // every rendering fetch, for mappers that watch the bus.
+    virtual void ppuBusAddress(uint16_t address, uint64_t dot) { (void)address; (void)dot; }
+
+    // true for as long as the cartridge holds the CPU's IRQ line
+    virtual bool irq() const { return false; }
+
     // mappers that switch mirroring at run time override this
     virtual Mirroring mirroring() const { return m_mirroring; }
 

@@ -10,10 +10,10 @@
 
 // The console: CPU, PPU, APU and bus wired together around a cartridge.
 //
-// Timing is "catch-up" per instruction: the CPU runs one whole instruction, then the PPU runs the
-// 3 dots per CPU cycle that instruction took, and the APU runs the same number of CPU cycles. A PPU register access therefore sees the PPU as it was
-// at the START of the instruction (up to ~21 dots early). That is fine for most NROM games but not
-// for tests that check vblank / NMI timing to the exact cycle.
+// Timing: every memory access the CPU makes first runs the PPU (3 dots) and the APU for one cycle, and
+// the cycles an instruction spends without an access are made up at its end. The real chip accesses
+// memory on every cycle, but CPU_6502 leaves out the dummy reads. So LDA / STA with a plain absolute
+// address land on exactly the right cycle, and indexed stores and the like 1-2 cycles early.
 class Nes
 {
 public:
@@ -38,12 +38,30 @@ public:
     NesBus&   bus() { return m_bus; }
 
 private:
-    // runs the PPU and APU for `cpuCycles`, plus any cycles the DMC steals from the CPU meanwhile.
-    // Returns the total.
+    // What the CPU is connected to: NesBus, with time passing on every access.
+    class ClockedBus : public Bus
+    {
+    public:
+        explicit ClockedBus(Nes& nes) : m_nes(nes) {}
+        uint8_t read(uint16_t address) override { m_nes.accessCycle(); return m_nes.m_bus.read(address); }
+        void    write(uint16_t address, uint8_t value) override { m_nes.accessCycle(); m_nes.m_bus.write(address, value); }
+        int     takeStallCycles(uint64_t cpuCycleCount) override { return m_nes.m_bus.takeStallCycles(cpuCycleCount); }
+    private:
+        Nes& m_nes;
+    };
+
+    // one CPU cycle for the PPU and APU
+    void clock();
+    void accessCycle() { clock(); m_cyclesDone++; }
+
+    // Finishes what the CPU just did, which took `cpuCycles`: runs the cycles that had no memory access,
+    // plus any the DMC stole from the CPU. Returns the total.
     int catchUp(int cpuCycles);
 
     NesBus   m_bus;
     Ppu      m_ppu;
     Apu      m_apu;
+    ClockedBus m_clockedBus;
     CPU_6502 m_cpu;
+    int      m_cyclesDone = 0;   // of the current instruction or interrupt
 };

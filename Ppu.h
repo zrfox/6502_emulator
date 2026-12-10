@@ -62,6 +62,20 @@ private:
     uint16_t nametableIndex(uint16_t address) const;
     static uint8_t paletteIndex(uint16_t address);
 
+    // Rendering fetches. The cartridge sees the address go by, which is how MMC3 counts scanlines.
+    uint8_t fetch(uint16_t address) { setBusAddress(address); return ppuRead(address); }
+    void    setBusAddress(uint16_t address)
+    {
+        if (m_cartridge)
+            m_cartridge->ppuBusAddress(address & 0x3FFF, m_clockCount);
+    }
+    // outside rendering the address on the bus is simply v
+    void    idleBus()
+    {
+        if (!renderingEnabled() || (m_scanline >= 240 && m_scanline != 261))
+            setBusAddress(m_v);
+    }
+
     bool renderingEnabled() const { return (m_mask & 0x18) != 0; }
     void updateNmi();
 
@@ -76,6 +90,7 @@ private:
 
     // sprites
     void evaluateSprites();
+    void spriteFetch();
     void renderPixel();
 
     Cartridge* m_cartridge = nullptr;
@@ -105,6 +120,7 @@ private:
     int      m_scanline = 0;
     int      m_dot = 0;
     uint64_t m_frameCount = 0;
+    uint64_t m_clockCount = 0;   // dots since power-on
     bool     m_oddFrame = false;
 
     // background pipeline
@@ -112,11 +128,12 @@ private:
     uint16_t m_patternShiftLow = 0, m_patternShiftHigh = 0;
     uint16_t m_attributeShiftLow = 0, m_attributeShiftHigh = 0;
 
-    // sprites on the current scanline (evaluated at dot 257 of the line before)
+    // sprites on the current scanline (evaluated at dot 257 of the line before, fetched in dots 257-320)
     int     m_spriteCount = 0;
     bool    m_sprite0OnLine = false;
     uint8_t m_spritePatternLow[8] = {}, m_spritePatternHigh[8] = {};
     uint8_t m_spriteAttribute[8] = {}, m_spriteX[8] = {};
+    uint8_t m_spriteTile[8] = {}, m_spriteRow[8] = {};   // what to fetch
 
     uint8_t m_frame[kWidth * kHeight] = {};
 };
